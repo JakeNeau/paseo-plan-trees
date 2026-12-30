@@ -39,10 +39,26 @@ The tree is settled when no question is open.
 Press the marker of an innermost step to mark it done. A step with smaller steps
 is done when all of them are.
 
+## Describe an item in a ticket
+
+A ticket holds the full scope of an item, with mockups and diagrams.
+
+1. Select an item, and choose **Add ticket** or **Ticket**.
+2. Choose **Write ticket** or **Edit** to write it yourself.
+3. Choose **Ask in chat** to let an agent suggest the ticket or more details.
+
+The ticket opens in its own tab. **Ask in chat** needs a focused chat, so keep the
+ticket in the Explorer beside it.
+
 ## Decide on suggestions
 
 Agents suggest changes, which appear in the tree with a dashed border. Accept,
 edit, or reject each one. An agent can mark a ready step done without approval.
+
+Each new item explains itself in a brief: what it is, why it comes up, what accepting
+it changes, and what the agent assumed. Choose **Full ticket** to read the details.
+A revision of a ticket shows its changes. Choose **Full ticket with this change** to
+read the result.
 
 To skip approval for a while, choose **Let agents edit freely** and a duration.
 **Stop** ends the permission early.
@@ -58,6 +74,6 @@ project. A checkout under `repos/` uses the `plans/` folder of its project root.
 Keep each `^id` when you edit a file by hand, because links use it. The panel names
 the line when it cannot read a file, and leaves that file unchanged.
 
-To delete a tree, delete its file.
+To delete a tree, delete its file and its folder in `plans/tickets/`.
 
 The [reference](../reference/plan-trees.md) describes the file format.

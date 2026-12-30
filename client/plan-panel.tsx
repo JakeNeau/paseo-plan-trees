@@ -1,30 +1,24 @@
 import {
   type PluginWorkspacePanelProps,
-  useComposers,
   useRpc,
   useTabState,
+  useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
-import { ScrollView, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { z } from "zod";
 import {
   allowFreeEditsRpc,
-  changeRpc,
   createTreeRpc,
-  decideRpc,
   FREE_EDIT_MINUTES,
-  type Item,
-  readRpc,
   type Snapshot,
-  type Tree,
   type TreeKind,
 } from "../shared/contract.ts";
-import { Button, fontSize, TextEditor, type Theme } from "./controls.tsx";
-import { Message, type TreeActions, TreeView, whatSummary } from "./tree-view.tsx";
+import { Button, fontSize, Message, TextEditor, type Theme } from "./controls.tsx";
+import { type TreeActions, TreeView, whatSummary } from "./tree-view.tsx";
+import { usePlans } from "./use-plans.ts";
 
-const REFRESH_MS = 2_000;
 const SIDE_BY_SIDE_WIDTH = 760;
 const KIND_TITLES: Record<TreeKind, string> = { how: "How to build it", what: "What I want" };
 
@@ -55,34 +49,13 @@ function Plans({
   sideBySide,
 }: PluginWorkspacePanelProps & { sideBySide: boolean }) {
   const [view, setView] = useTabState(tab, tabSchema, { how: null, what: null, shown: "what" });
-  const toast = useToast();
-  const queries = useQueryClient();
-  const [focusedComposer] = useComposers({ focused: true });
-  const read = useRpc(readRpc);
+  const plans = usePlans(workspaceId);
+  const layout = useWorkspaceLayout(workspaceId);
   const createTree = useRpc(createTreeRpc);
-  const change = useRpc(changeRpc);
-  const decide = useRpc(decideRpc);
   const allowFreeEdits = useRpc(allowFreeEditsRpc);
-
-  const queryKey = ["plan-trees", workspaceId];
-  const plans = useQuery({
-    queryKey,
-    queryFn: () => read({ workspaceId }),
-    refetchInterval: REFRESH_MS,
-  });
-  const run = useMutation({
-    // Changes to one file must reach the daemon in the order that the user made them.
-    scope: { id: `plan-trees-${workspaceId}` },
-    mutationFn: (request: () => Promise<{ refusal?: string | null } | void>) => request(),
-    onSuccess: (outcome) => {
-      if (outcome?.refusal) toast.error(outcome.refusal);
-    },
-    onError: (error) => toast.error(error.message),
-    onSettled: () => queries.invalidateQueries({ queryKey }),
-  });
   const { colors } = theme;
 
-  if (!plans.data) {
+  if (!plans.snapshot) {
     return (
       <View style={{ padding: 16 }}>
         <Message theme={theme} color={plans.error ? colors.statusDanger : colors.foregroundMuted}>
@@ -92,26 +65,19 @@ function Plans({
     );
   }
 
-  const snapshot = plans.data;
+  const { snapshot, run } = plans;
   const open = (kind: TreeKind, file: string) => setView({ ...view, [kind]: file, shown: kind });
-  const askInChat = async (tree: Tree, item: Item) => {
-    if (!focusedComposer) {
-      toast.error("Open this panel in the Explorer beside a chat, then try again.");
-      return;
-    }
-    focusedComposer.insertText(
-      `Look into this question from our plan: “${item.text}” (${tree.file}, item ${item.id}). Suggest your findings as its note with plan_trees_change.\n`,
-    );
-    await focusedComposer.focus();
-  };
   const actions: TreeActions = {
-    change: (operation) => run.mutate(() => change({ workspaceId, operation })),
-    decide: (suggestionId, decision, text) =>
-      run.mutate(() => decide({ workspaceId, suggestionId, decision, text })),
+    change: plans.change,
+    decide: plans.decide,
     openTree: (file) => open("what", file),
-    askInChat: (tree, item) => {
-      askInChat(tree, item).catch((error: Error) => toast.error(error.message));
+    openTicket: (tree, item) => {
+      layout.open({ panelId: "ticket", params: { file: tree.file, id: item.id } });
     },
+    askInChat: (tree, item) =>
+      plans.ask(
+        `Look into this question from our plan: “${item.text}” (${tree.file}, item ${item.id}). Suggest your findings as its note with plan_trees_change.\n`,
+      ),
     newItemId,
   };
   const column = (kind: TreeKind) => (
@@ -124,7 +90,7 @@ function Plans({
       actions={actions}
       onOpen={(file) => open(kind, file)}
       onCreate={(title) =>
-        run.mutate(async () => open(kind, (await createTree({ workspaceId, kind, title })).file))
+        run(async () => open(kind, (await createTree({ workspaceId, kind, title })).file))
       }
     />
   );
@@ -135,7 +101,7 @@ function Plans({
         theme={theme}
         until={snapshot.freeEditUntil}
         suggestionCount={snapshot.suggestions.length}
-        onAllow={(minutes) => run.mutate(() => allowFreeEdits({ workspaceId, minutes }))}
+        onAllow={(minutes) => run(() => allowFreeEdits({ workspaceId, minutes }))}
       />
       {sideBySide ? (
         <View style={{ flex: 1, flexDirection: "row" }}>

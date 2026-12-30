@@ -1,6 +1,8 @@
 import type { Operation, Suggestion } from "../shared/contract.ts";
+import { withBody } from "../shared/ticket.ts";
 import { applyOperation, type Documents, RejectedChange } from "./operations.ts";
 import { stepStatuses } from "./status.ts";
+import { toTicket } from "./tickets.ts";
 
 export interface Project {
   readonly documents: Documents;
@@ -85,15 +87,30 @@ export function preview(project: Project): { documents: Documents; problems: Map
   return { documents, problems };
 }
 
-/** The suggested items that the operation refers to. */
+/** The suggested items that the operation refers to, and the suggested ticket that it revises. */
 function dependencies(suggestions: readonly Suggestion[], operation: Operation): Suggestion[] {
   const referenced = new Set<string | null>();
   if (operation.type !== "add") referenced.add(operation.id);
   if (operation.type === "add" || operation.type === "move") referenced.add(operation.parentId);
   if (operation.type === "update") operation.changes.waits?.forEach((id) => referenced.add(id));
-  return suggestions.filter(
+  const position = suggestions.findIndex((suggestion) => suggestion.operation === operation);
+  // Two revisions that restore each other's text would otherwise depend on each other.
+  const earlier = position === -1 ? suggestions : suggestions.slice(0, position);
+  return earlier.filter(
     ({ operation: candidate }) =>
-      candidate.type === "add" && candidate.file === operation.file && referenced.has(candidate.id),
+      candidate.file === operation.file &&
+      ((candidate.type === "add" && referenced.has(candidate.id)) || isRevisedBy(candidate, operation)),
+  );
+}
+
+function isRevisedBy(earlier: Operation, later: Operation): boolean {
+  return (
+    earlier.type === "update" &&
+    later.type === "update" &&
+    earlier.id === later.id &&
+    later.ticketBase !== undefined &&
+    !!earlier.changes.ticket &&
+    toTicket(earlier.changes.ticket).revision === later.ticketBase
   );
 }
 
@@ -118,7 +135,9 @@ function reworded(operation: Operation, text: string): Operation {
   if (operation.type !== "update") return operation;
   const { changes } = operation;
   const field = (["text", "answer", "note"] as const).find((name) => changes[name] !== undefined);
-  return field ? { ...operation, changes: { ...changes, [field]: text } } : operation;
+  if (field) return { ...operation, changes: { ...changes, [field]: text } };
+  if (!changes.ticket) return operation;
+  return { ...operation, changes: { ...changes, ticket: withBody(changes.ticket, text) } };
 }
 
 function requireSuggestion(project: Project, id: string): Suggestion {

@@ -124,3 +124,17 @@ export function TextEditor({
     </View>
   );
 }
+
+export function Message({
+  theme,
+  color,
+  children,
+}: {
+  theme: Theme;
+  color: string;
+  children: string;
+}) {
+  return (
+    <Text style={{ color, fontSize: fontSize(theme, "base"), paddingVertical: 8 }}>{children}</Text>
+  );
+}

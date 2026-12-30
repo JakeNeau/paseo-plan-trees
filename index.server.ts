@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -22,9 +23,12 @@ export default function contribute(server: PluginServerContext) {
   });
   const tools = agentTools(store);
 
-  server.handle(readRpc, async ({ workspaceId }, { paseo }) =>
-    store.snapshot(await directoryOf(paseo, workspaceId)),
-  );
+  server.handle(readRpc, async ({ workspaceId, known }, { paseo }) => {
+    const snapshot = await store.snapshot(await directoryOf(paseo, workspaceId));
+    const version = createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
+    // Clients poll, and mockups are too large to send again when nothing changed.
+    return { version, snapshot: version === known ? null : snapshot };
+  });
   server.handle(createTreeRpc, async ({ workspaceId, kind, title }, { paseo }) => ({
     file: await store.createTree(await directoryOf(paseo, workspaceId), kind, title),
   }));

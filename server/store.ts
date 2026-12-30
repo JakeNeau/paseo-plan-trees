@@ -1,5 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
@@ -10,9 +10,12 @@ import {
   type Tree,
   type TreeKind,
 } from "../shared/contract.ts";
+import type { Ticket } from "../shared/ticket.ts";
+import { isMissing, randomId, writeAtomically } from "./files.ts";
 import { type Document, parseTree, renderTree, treeKind, UnreadableTree } from "./markdown.ts";
-import { applyOperation, singleLine } from "./operations.ts";
+import { applyOperation, RejectedChange, singleLine } from "./operations.ts";
 import { isSettled, openQuestions, stepStatuses } from "./status.ts";
+import { readTicket, writeTickets } from "./tickets.ts";
 import { accept, isFreeEditActive, preview, type Project, reject, submit } from "./suggestions.ts";
 
 const PLANS = "plans";
@@ -67,6 +70,14 @@ export class PlanStore {
         ? loaded.freeEditUntil
         : null,
     };
+  }
+
+  /** The ticket as it reads after every open suggestion that still fits. */
+  async ticket(directory: string, file: string, id: string): Promise<Ticket | null> {
+    const { documents } = preview(await this.#load(await this.#plansFolder(directory)));
+    const item = documents.get(file)?.items.find((candidate) => candidate.id === id);
+    if (!item) throw new RejectedChange(`No item in ${file} has the ID ${id}.`);
+    return item.ticket;
   }
 
   async createTree(directory: string, kind: TreeKind, title: string): Promise<string> {
@@ -138,6 +149,7 @@ export class PlanStore {
       const after = change(before);
       for (const [file, document] of after.documents) {
         if (document !== before.documents.get(file)) {
+          await writeTickets(folder, file, before.documents.get(file)?.items ?? [], document.items);
           await writeAtomically(join(folder, file), renderTree(document));
         }
       }
@@ -158,7 +170,11 @@ export class PlanStore {
     const problems = new Map<string, string>();
     for (const file of await treeFiles(folder)) {
       try {
-        documents.set(file, parseTree(file, await readFile(join(folder, file), "utf8")));
+        const document = parseTree(file, await readFile(join(folder, file), "utf8"));
+        const items = await Promise.all(
+          document.items.map(async (item) => ({ ...item, ticket: await readTicket(folder, file, item.id) })),
+        );
+        documents.set(file, { ...document, items });
       } catch (error) {
         if (!(error instanceof UnreadableTree)) throw error;
         problems.set(file, error.message);
@@ -185,10 +201,6 @@ export class PlanStore {
     const name = createHash("sha256").update(folder).digest("hex").slice(0, 16);
     return join(this.#options.stateDirectory, `${name}.json`);
   }
-}
-
-export function randomId(): string {
-  return randomBytes(3).toString("hex");
 }
 
 function toTree(document: Document, loaded: Loaded): Tree {
@@ -248,16 +260,4 @@ async function readOptional(path: string): Promise<string | null> {
     if (isMissing(error)) return null;
     throw error;
   }
-}
-
-function isMissing(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException).code;
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
-async function writeAtomically(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  const temporary = `${path}.${randomId()}.tmp`;
-  await writeFile(temporary, content);
-  await rename(temporary, path);
 }

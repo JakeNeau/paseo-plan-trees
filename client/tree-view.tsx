@@ -2,16 +2,18 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { Item, ItemKind, Operation, Snapshot, Tree } from "../shared/contract.ts";
-import { Button, fontSize, TextEditor, type Theme } from "./controls.tsx";
+import type { TicketDraft } from "../shared/ticket.ts";
+import { Button, fontSize, Message, TextEditor, type Theme } from "./controls.tsx";
 import { LinkPicker } from "./link-picker.tsx";
 import {
   buildRows,
   describeChange,
   destinations,
-  editableText,
   KIND_NAMES,
   type PendingSuggestion,
 } from "./rows.ts";
+import { SuggestionCard } from "./suggestion-card.tsx";
+import type { Decide } from "./use-plans.ts";
 
 const INDENT = 18;
 const WHAT_KINDS: readonly ItemKind[] = ["want", "question", "excluded"];
@@ -19,8 +21,9 @@ const WHAT_KINDS: readonly ItemKind[] = ["want", "question", "excluded"];
 /** Leaves the file and new item IDs to the panel. */
 export interface TreeActions {
   change: (operation: Operation) => void;
-  decide: (suggestionId: string, decision: "accept" | "reject", text?: string) => void;
+  decide: Decide;
   openTree: (file: string) => void;
+  openTicket: (tree: Tree, item: Item) => void;
   askInChat: (tree: Tree, item: Item) => void;
   newItemId: () => string;
 }
@@ -92,6 +95,7 @@ export function TreeView({
           theme={theme}
           suggestion={suggestion}
           description={describeChange(suggestion.operation, tree, snapshot.trees)}
+          current={tree.items.find(({ id }) => id === suggestion.operation.id)?.ticket ?? null}
           onDecide={actions.decide}
         />
       ))}
@@ -110,8 +114,19 @@ export function TreeView({
                 theme={theme}
                 suggestion={row.suggestion}
                 description={`${newKindLabel(row.suggestion.operation)}: ${describeChange(row.suggestion.operation, tree, snapshot.trees)}`}
+                current={null}
                 onDecide={actions.decide}
               />
+              {row.suggestions.map((suggestion) => (
+                <SuggestionCard
+                  key={suggestion.id}
+                  theme={theme}
+                  suggestion={suggestion}
+                  description={describeChange(suggestion.operation, tree, snapshot.trees)}
+                  current={suggestedTicket(row.suggestion.operation)}
+                  onDecide={actions.decide}
+                />
+              ))}
             </View>
           );
         }
@@ -160,6 +175,16 @@ export function TreeView({
 
             <View style={{ paddingLeft: 42, gap: 6 }}>
               <LinkedTrees theme={theme} item={item} snapshot={snapshot} onOpen={actions.openTree} />
+              {item.ticket || selected ? (
+                <View style={{ flexDirection: "row" }}>
+                  <Button
+                    theme={theme}
+                    icon="FileText"
+                    label={item.ticket ? "Ticket" : "Add ticket"}
+                    onPress={() => actions.openTicket(tree, item)}
+                  />
+                </View>
+              ) : null}
               {editedField ? (
                 <TextEditor
                   key={editedField}
@@ -197,6 +222,7 @@ export function TreeView({
                   theme={theme}
                   suggestion={suggestion}
                   description={describeChange(suggestion.operation, tree, snapshot.trees)}
+                  current={item.ticket}
                   onDecide={actions.decide}
                 />
               ))}
@@ -230,22 +256,12 @@ function kindOfNewItem(tree: Tree, text: string): ItemKind {
   return text.endsWith("?") ? "question" : "want";
 }
 
-function newKindLabel(operation: Operation): string {
-  return operation.type === "add" ? `New ${KIND_NAMES[operation.kind].toLowerCase()}` : "";
+function suggestedTicket(operation: Operation): TicketDraft | null {
+  return operation.type === "add" ? (operation.ticket ?? null) : null;
 }
 
-export function Message({
-  theme,
-  color,
-  children,
-}: {
-  theme: Theme;
-  color: string;
-  children: string;
-}) {
-  return (
-    <Text style={{ color, fontSize: fontSize(theme, "base"), paddingVertical: 8 }}>{children}</Text>
-  );
+function newKindLabel(operation: Operation): string {
+  return operation.type === "add" ? `New ${KIND_NAMES[operation.kind].toLowerCase()}` : "";
 }
 
 function Marker({
@@ -502,75 +518,6 @@ function ItemActions({
         onChange={(ids) => update(picking === "whats" ? { whats: ids } : { waits: ids })}
         onClose={() => setPicking(null)}
       />
-    </View>
-  );
-}
-
-function SuggestionCard({
-  theme,
-  suggestion,
-  description,
-  onDecide,
-}: {
-  theme: Theme;
-  suggestion: PendingSuggestion;
-  description: string;
-  onDecide: TreeActions["decide"];
-}) {
-  const [editing, setEditing] = useState(false);
-  const { colors } = theme;
-  const text = editableText(suggestion.operation);
-  const small = { color: colors.foregroundMuted, fontSize: fontSize(theme, "sm") };
-  return (
-    <View
-      style={{
-        gap: 6,
-        marginVertical: 3,
-        padding: 8,
-        borderRadius: 6,
-        borderWidth: 1,
-        borderStyle: "dashed",
-        borderColor: colors.accent,
-        backgroundColor: colors.surface1,
-      }}
-    >
-      <Text style={small}>{`Suggested by ${suggestion.author}`}</Text>
-      {editing && text !== null ? (
-        <TextEditor
-          theme={theme}
-          label="Suggested wording"
-          initial={text}
-          saveLabel="Accept"
-          multiline
-          onSave={(wording) => onDecide(suggestion.id, "accept", wording)}
-          onCancel={() => setEditing(false)}
-        />
-      ) : (
-        <>
-          <Text style={{ color: colors.foreground, fontSize: fontSize(theme, "base") }}>
-            {description}
-          </Text>
-          {suggestion.problem === null ? null : (
-            <Text style={{ ...small, color: colors.statusWarning }}>
-              {`No longer applies. ${suggestion.problem}`}
-            </Text>
-          )}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            {suggestion.problem === null ? (
-              <Button
-                theme={theme}
-                label="Accept"
-                tone="primary"
-                onPress={() => onDecide(suggestion.id, "accept")}
-              />
-            ) : null}
-            {suggestion.problem === null && text !== null ? (
-              <Button theme={theme} label="Edit" onPress={() => setEditing(true)} />
-            ) : null}
-            <Button theme={theme} label="Reject" onPress={() => onDecide(suggestion.id, "reject")} />
-          </View>
-        </>
-      )}
     </View>
   );
 }

@@ -1,0 +1,44 @@
+import type { Operation } from "../shared/contract.ts";
+import { BRIEF_HEADINGS, sectionsOf, type TicketDraft } from "../shared/ticket.ts";
+import { RejectedChange } from "./operations.ts";
+
+const MAX_BRIEF_WORDS = 250;
+
+/** An agent must explain each change well enough for a reader who saw nothing else. */
+export function rejectUnexplained(operation: Operation): void {
+  if (operation.type === "add") {
+    if (!operation.ticket) throw new RejectedChange(`“${operation.text}” needs a ticket.`);
+    rejectIncompleteBrief(operation.text, operation.ticket);
+    return;
+  }
+  const changes = operation.type === "update" ? operation.changes : {};
+  if (Object.keys(changes).join() === "done") return;
+  if (!operation.reason?.trim()) {
+    throw new RejectedChange(`Give a reason for the change to ${operation.id}.`);
+  }
+  if (changes.ticket) rejectIncompleteBrief(operation.id, changes.ticket);
+}
+
+function rejectIncompleteBrief(item: string, ticket: TicketDraft): void {
+  const brief = BRIEF_HEADINGS.map((heading) => ({
+    heading,
+    text: sectionsOf(ticket.body)
+      .filter((section) => section.heading === heading)
+      .flatMap(({ blocks }) => blocks.flatMap((block) => (block.type === "markdown" ? [block.text] : [])))
+      .join("\n"),
+  }));
+  const missing = brief.filter(({ text }) => text === "").map(({ heading }) => `“## ${heading}”`);
+  if (missing.length > 0) {
+    throw new RejectedChange(`The ticket for “${item}” needs text under ${missing.join(", ")}.`);
+  }
+  const words = brief
+    .map(({ text }) => text.replace(/^(`{3,}|~{3,})[^]*?^\1.*$/gm, ""))
+    .join(" ")
+    .split(/\s+/)
+    .filter((word) => word !== "").length;
+  if (words > MAX_BRIEF_WORDS) {
+    throw new RejectedChange(
+      `The brief for “${item}” has ${words} words. Keep it within ${MAX_BRIEF_WORDS}, and move details under other headings.`,
+    );
+  }
+}

@@ -11,7 +11,13 @@ export type Row =
       /** Suggested changes to this item. */
       readonly suggestions: readonly PendingSuggestion[];
     }
-  | { readonly type: "addition"; readonly suggestion: PendingSuggestion; readonly depth: number };
+  | {
+      readonly type: "addition";
+      readonly suggestion: PendingSuggestion;
+      readonly depth: number;
+      /** Suggested changes to the suggested item. */
+      readonly suggestions: readonly PendingSuggestion[];
+    };
 
 export interface Rows {
   readonly rows: readonly Row[];
@@ -36,6 +42,9 @@ export function buildRows(
   const additionsTo = (parentId: string | null) =>
     applicable.filter(({ operation }) => operation.type === "add" && operation.parentId === parentId);
 
+  const changesTo = (id: string) =>
+    applicable.filter(({ operation }) => operation.type !== "add" && operation.id === id);
+
   const within = (parentId: string | null, depth: number): Row[] => [
     ...tree.items
       .filter((item) => item.parentId === parentId)
@@ -48,15 +57,13 @@ export function buildRows(
             item,
             depth,
             hasChildren,
-            suggestions: applicable.filter(
-              ({ operation }) => operation.type !== "add" && operation.id === item.id,
-            ),
+            suggestions: changesTo(item.id),
           },
           ...(collapsed.has(item.id) ? [] : within(item.id, depth + 1)),
         ];
       }),
     ...additionsTo(parentId).flatMap((suggestion): Row[] => [
-      { type: "addition", suggestion, depth },
+      { type: "addition", suggestion, depth, suggestions: changesTo(suggestion.operation.id) },
       ...within(suggestion.operation.id, depth + 1),
     ]),
   ];
@@ -100,7 +107,7 @@ export function describeChange(operation: Operation, tree: Tree, trees: readonly
         ? "Move to the top level"
         : `Move inside “${itemText(operation.parentId)}”`;
     case "update": {
-      const { text, answer, note, kind, whats, waits, done } = operation.changes;
+      const { text, answer, note, kind, whats, waits, done, ticket } = operation.changes;
       const titles = whats?.map((file) => trees.find((other) => other.file === file)?.title ?? file);
       return [
         ...(text === undefined ? [] : [`Reword: ${text}`]),
@@ -111,6 +118,7 @@ export function describeChange(operation: Operation, tree: Tree, trees: readonly
         ...(waits === undefined
           ? []
           : [waits.length === 0 ? "Wait for nothing" : `Wait for: ${waits.map(itemText).join(", ")}`]),
+        ...(ticket === undefined ? [] : [ticket === null ? "Remove the ticket" : "Change the ticket"]),
         ...(done === undefined ? [] : [done ? "Mark done" : "Mark not done"]),
       ].join("\n");
     }
@@ -128,6 +136,6 @@ export const KIND_NAMES: Record<Item["kind"], string> = {
 export function editableText(operation: Operation): string | null {
   if (operation.type === "add") return operation.text;
   if (operation.type !== "update") return null;
-  const { text, answer, note } = operation.changes;
-  return text ?? answer ?? note ?? null;
+  const { text, answer, note, ticket } = operation.changes;
+  return text ?? answer ?? note ?? ticket?.body ?? null;
 }

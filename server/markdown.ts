@@ -108,6 +108,7 @@ function readMarker(
     done: kind === "how" && HOW_MARKERS[marker],
     whats: [],
     waits: [],
+    ticket: null,
   };
 }
 

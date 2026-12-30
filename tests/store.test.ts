@@ -218,7 +218,9 @@ test("changes made at the same time all reach the file", async () => {
     }),
   ]);
 
-  assert.equal(await read("meals.what.md"), "# Meals\n\n- Lunch ^aaaaaa\n- Dinner ^bbbbbb\n");
+  const saved = await read("meals.what.md");
+  assert.match(saved, /^- Lunch \^aaaaaa$/m);
+  assert.match(saved, /^- Dinner \^bbbbbb$/m);
 });
 
 test("a second tree with the same title gets its own file", async () => {

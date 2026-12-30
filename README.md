@@ -69,6 +69,9 @@ To try a change, install the checkout by its absolute path. After each edit, run
 |---|---|
 | `shared/contract.ts` | Schemas and RPC contracts |
 | `server/markdown.ts` | Reads and writes tree files |
+| `shared/ticket.ts` | Ticket schemas, and how a ticket divides into sections |
+| `server/tickets.ts` | Reads, checks, and writes ticket files |
+| `server/proposals.ts` | States what an agent must explain |
 | `server/operations.ts` | Applies one validated change to a project |
 | `server/status.ts` | Computes step states and settled What trees |
 | `server/suggestions.ts` | Applies the approval rule, accepts, and rejects |

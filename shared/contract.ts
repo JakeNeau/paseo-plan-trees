@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { ticketDraftSchema, ticketSchema } from "./ticket.ts";
 
 export const FREE_EDIT_MINUTES = [15, 60, 240] as const;
 
@@ -19,7 +20,11 @@ export const itemSchema = z.object({
   done: z.boolean(),
   whats: z.array(fileSchema),
   waits: z.array(itemIdSchema),
+  ticket: ticketSchema.nullable(),
 });
+
+/** Why the change is needed, for the user who decides on it. */
+const reasonSchema = z.string().optional();
 
 const changesSchema = z
   .object({
@@ -30,6 +35,8 @@ const changesSchema = z
     done: z.boolean(),
     whats: z.array(fileSchema),
     waits: z.array(itemIdSchema),
+    /** Replaces the whole ticket. Null removes it. */
+    ticket: ticketDraftSchema.nullable(),
   })
   .partial();
 
@@ -44,12 +51,16 @@ export const operationSchema = z.discriminatedUnion("type", [
     kind: itemKindSchema,
     text: z.string().trim().min(1),
     note: z.string().optional(),
+    ticket: ticketDraftSchema.optional(),
   }),
   z.object({
     type: z.literal("update"),
     file: fileSchema,
     id: itemIdSchema,
     changes: changesSchema,
+    /** The revision that a new ticket replaces. Omitted when the item has no ticket. */
+    ticketBase: z.string().optional(),
+    reason: reasonSchema,
   }),
   z.object({
     type: z.literal("move"),
@@ -57,8 +68,9 @@ export const operationSchema = z.discriminatedUnion("type", [
     id: itemIdSchema,
     parentId: itemIdSchema.nullable(),
     index: z.number().int().nonnegative(),
+    reason: reasonSchema,
   }),
-  z.object({ type: z.literal("remove"), file: fileSchema, id: itemIdSchema }),
+  z.object({ type: z.literal("remove"), file: fileSchema, id: itemIdSchema, reason: reasonSchema }),
 ]);
 
 export const stepStatusSchema = z.object({
@@ -101,8 +113,10 @@ const outcomeSchema = z.object({ refusal: z.string().nullable() });
 
 export const readRpc = defineRpc({
   name: "plan.read",
-  input: z.object(workspace),
-  output: snapshotSchema,
+  /** `known` is the version that the client already has. */
+  input: z.object({ ...workspace, known: z.string().optional() }),
+  /** The snapshot is null when the client's version is current. */
+  output: z.object({ version: z.string(), snapshot: snapshotSchema.nullable() }),
 });
 
 export const createTreeRpc = defineRpc({

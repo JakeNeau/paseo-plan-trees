@@ -1,5 +1,7 @@
 import type { Item, Operation } from "../shared/contract.ts";
+import type { Ticket, TicketDraft } from "../shared/ticket.ts";
 import { type Document, withDerivedCompletion } from "./markdown.ts";
+import { mockupProblem, toTicket } from "./tickets.ts";
 
 export type Documents = ReadonlyMap<string, Document>;
 
@@ -47,6 +49,7 @@ function added(document: Document, operation: Extract<Operation, { type: "add" }
     done: false,
     whats: [],
     waits: [],
+    ticket: operation.ticket ? checkedTicket(operation.ticket) : null,
   };
   return inserted(document.items, [item], operation.parentId, operation.index);
 }
@@ -61,6 +64,13 @@ function updated(document: Document, operation: Extract<Operation, { type: "upda
   if (changes.done !== undefined && document.items.some((item) => item.parentId === current.id)) {
     throw new RejectedChange(`“${current.text}” is done when all its smaller steps are done.`);
   }
+  if (changes.ticket !== undefined && operation.ticketBase !== current.ticket?.revision) {
+    throw new RejectedChange(
+      operation.ticketBase === undefined
+        ? `“${current.text}” already has a ticket. Read it first, and name its revision.`
+        : `The ticket of “${current.text}” changed since this revision was written.`,
+    );
+  }
   const kind = changes.kind ?? current.kind;
   if (changes.answer && kind !== "question") {
     throw new RejectedChange("Only a question can have an answer.");
@@ -74,6 +84,10 @@ function updated(document: Document, operation: Extract<Operation, { type: "upda
     note: (changes.note ?? current.note).trim(),
     whats: [...new Set(changes.whats ?? current.whats)],
     waits: [...new Set(changes.waits ?? current.waits)],
+    ticket:
+      changes.ticket === undefined
+        ? current.ticket
+        : changes.ticket && checkedTicket(changes.ticket),
   };
   return document.items.map((item) => (item.id === current.id ? next : item));
 }
@@ -90,6 +104,12 @@ function moved(document: Document, operation: Extract<Operation, { type: "move" 
     operation.parentId,
     operation.index,
   );
+}
+
+function checkedTicket(draft: TicketDraft): Ticket {
+  const problem = mockupProblem(draft);
+  if (problem !== null) throw new RejectedChange(problem);
+  return toTicket(draft);
 }
 
 function removed(document: Document, id: string): Item[] {
