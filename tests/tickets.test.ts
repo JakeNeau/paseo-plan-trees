@@ -126,7 +126,7 @@ test("a link without its mockup and a mockup without its link are refused", asyn
 // Changes by agents
 // ------------
 
-const PLANNER = { id: "agent-1", name: "Planner" };
+const PLANNER = "Planner";
 
 test("an agent's ticket applies at once, and the user can compare it with the earlier one", async () => {
   const { root, store } = await release();

@@ -10,8 +10,8 @@ import type { Operation } from "../shared/contract.ts";
 
 const WHAT = "plan.what.md";
 const HOW = "plan.how.md";
-const PLANNER = { id: "agent-1", name: "Planner" };
-const BUILDER = { id: "agent-2", name: "Builder" };
+const PLANNER = "Planner";
+const BUILDER = "Builder";
 const NOON = new Date("2026-01-01T12:00:00Z");
 
 async function projectWith(files: Record<string, string>) {
@@ -182,9 +182,9 @@ test("a change by the user leaves no mark", async () => {
   await store.changeAsUser(root, reword("what", "aaaaaa", "Brunch"));
   await store.changeAsUser(root, add("what", "bbbbbb", "Dinner"));
 
-  const { changes, batches } = await store.snapshot(root);
+  const { changes, batch } = await store.snapshot(root);
   assert.deepEqual(changes, []);
-  assert.deepEqual(batches, []);
+  assert.equal(batch, null);
 });
 
 // ------------
@@ -458,8 +458,8 @@ test("an item that one call adds and removes leaves no trace", async () => {
     { type: "remove", tree: "what", id: "aaaaaa", reason: "A mistake." },
   ]);
 
-  const { changes, removals, batches } = await store.snapshot(root);
-  assert.deepEqual([changes, removals, batches], [[], [], []]);
+  const { changes, removals, batch } = await store.snapshot(root);
+  assert.deepEqual([changes, removals, batch], [[], [], null]);
 });
 
 // ------------
@@ -556,7 +556,7 @@ test("undoing a call restores both trees and the records from before it", async 
     { type: "remove", tree: "how", id: "gggggg", reason: "Covered." },
     { type: "move", tree: "how", id: "ffffff", parentId: null, index: 0, reason: "First." },
   ]);
-  const batch = (await store.snapshot(root)).batches.find(({ agentId }) => agentId === "agent-1")!;
+  const batch = (await store.snapshot(root)).batch!;
   assert.equal(batch.count, 8);
   assert.equal(batch.canUndo, true);
 
@@ -569,7 +569,21 @@ test("undoing a call restores both trees and the records from before it", async 
   assert.deepEqual(after.changes.map(({ itemId, summary, reasons }) => [itemId, summary, reasons]), [
     ["dddddd", ["Reworded from “D”."], ["Earlier."]],
   ]);
-  assert.deepEqual(after.batches.map(({ agentId }) => agentId), ["agent-2"]);
+  assert.equal(after.batch, null);
+});
+
+test("the last call can be undone whichever agent made it, and an earlier call cannot", async () => {
+  const { root, store, read } = await projectWith({ [WHAT]: "# Meals\n\n- A ^aaaaaa\n- B ^bbbbbb\n" });
+  await store.changeAsAgent(root, PLANNER, [reword("what", "aaaaaa", "A2")]);
+  const earlier = (await store.snapshot(root)).batch!;
+  await store.changeAsAgent(root, BUILDER, [reword("what", "bbbbbb", "B2")]);
+  const last = (await store.snapshot(root)).batch!;
+
+  await assert.rejects(store.undo(root, { type: "batch", id: earlier.id }), /can no longer be undone together/);
+  await store.undo(root, { type: "batch", id: last.id });
+
+  assert.equal(last.author, "Builder");
+  assert.equal(await read(WHAT), "# Meals\n\n- A2 ^aaaaaa\n- B ^bbbbbb\n");
 });
 
 test("undoing a call removes the linked items that it added to both trees", async () => {
@@ -581,7 +595,7 @@ test("undoing a call removes the linked items that it added to both trees", asyn
     { type: "update", tree: "how", id: "cccccc", changes: { what: "aaaaaa", waits: ["bbbbbb"] }, reason: "Order." },
   ]);
 
-  await store.undo(root, { type: "batch", id: (await store.snapshot(root)).batches[0].id });
+  await store.undo(root, { type: "batch", id: (await store.snapshot(root)).batch!.id });
 
   assert.equal(await read(WHAT), "# What I want\n");
   assert.equal(await read(HOW), "# How to build it\n");
@@ -596,7 +610,7 @@ test("undoing a call keeps what the user added elsewhere", async () => {
   ]);
   await store.changeAsUser(root, add("what", "dddddd", "Mine"));
 
-  await store.undo(root, { type: "batch", id: (await store.snapshot(root)).batches[0].id });
+  await store.undo(root, { type: "batch", id: (await store.snapshot(root)).batch!.id });
 
   assert.equal(await read(WHAT), "# Meals\n\n- A ^aaaaaa\n- B ^bbbbbb\n- Mine ^dddddd\n");
   assert.equal(await read(HOW), "# How to build it\n");
@@ -606,7 +620,7 @@ test("undoing a call is refused, and changes nothing, after the user edits one o
   const { root, store, read } = await projectWith({ [WHAT]: "# Meals\n\n- A ^aaaaaa\n- B ^bbbbbb\n" });
   await store.changeAsAgent(root, PLANNER, [reword("what", "aaaaaa", "A2"), reword("what", "bbbbbb", "B2")]);
   await store.changeAsUser(root, reword("what", "bbbbbb", "Mine"));
-  const [batch] = (await store.snapshot(root)).batches;
+  const batch = (await store.snapshot(root)).batch!;
   assert.equal(batch.canUndo, false);
 
   await assert.rejects(store.undo(root, { type: "batch", id: batch.id }), /The same content of “Mine” was edited later/);
@@ -620,37 +634,9 @@ test("undoing a call still works after the user undid one of its changes", async
   await store.changeAsAgent(root, PLANNER, [reword("what", "aaaaaa", "A2"), reword("what", "bbbbbb", "B2")]);
   await undoChange(store, root, "aaaaaa");
 
-  await store.undo(root, { type: "batch", id: (await store.snapshot(root)).batches[0].id });
+  await store.undo(root, { type: "batch", id: (await store.snapshot(root)).batch!.id });
 
   assert.equal(await read(WHAT), source);
-});
-
-// ------------
-// Chats
-// ------------
-
-test("a chat hides while its item is removed and returns when the item is restored", async () => {
-  const { root, store } = await projectWith({ [WHAT]: "# Meals\n\n- A ^aaaaaa\n" });
-  const chat = { tree: "what", itemId: "aaaaaa", agentId: "chat-1" } as const;
-  await store.setChat(root, chat);
-  await store.changeAsAgent(root, PLANNER, [{ type: "remove", tree: "what", id: "aaaaaa", reason: "Not needed." }]);
-  const removed = await store.snapshot(root);
-  assert.deepEqual(removed.chats, []);
-  assert.deepEqual((await store.read(root)).removedChats, ["chat-1"]);
-
-  await store.undo(root, { type: "removal", id: removed.removals[0].id });
-
-  assert.deepEqual((await store.snapshot(root)).chats, [chat]);
-  assert.deepEqual((await store.read(root)).removedChats, []);
-});
-
-test("a file that cannot be read does not count its chats as removed", async () => {
-  const { root, plans, store } = await projectWith({ [WHAT]: "# Meals\n\n- A ^aaaaaa\n" });
-  await store.setChat(root, { tree: "what", itemId: "aaaaaa", agentId: "chat-1" });
-
-  await writeFile(join(plans, WHAT), "# Meals\n\n- A ^aaaaaa\nLoose text\n");
-
-  assert.deepEqual((await store.read(root)).removedChats, []);
 });
 
 // ------------
@@ -761,22 +747,6 @@ test("changes made at the same time all reach the file and the records", async (
 
   assert.equal(await read(WHAT), "# Meals\n\n- Lunch ^aaaaaa\n- Dinner ^bbbbbb\n");
   assert.deepEqual((await store.snapshot(root)).changes.map(({ itemId }) => itemId), ["aaaaaa", "bbbbbb"]);
-});
-
-test("a state file from before the change records loads as empty", async () => {
-  const { root, plans, store } = await projectWith({ [WHAT]: "# Meals\n\n- Lunch ^aaaaaa\n" });
-  const operation = { type: "remove", file: "meals.what.md", id: "aaaaaa" };
-  await mkdir(join(plans, ".local"));
-  await writeFile(
-    join(plans, ".local", "paseo.json"),
-    JSON.stringify({ suggestions: [{ id: "s1", operation, author: "Planner", createdAt: "" }], freeEditUntil: null }),
-  );
-
-  const { changes, removals } = await store.snapshot(root);
-  await store.changeAsAgent(root, PLANNER, [reword("what", "aaaaaa", "Brunch")]);
-
-  assert.deepEqual([changes, removals], [[], []]);
-  assert.equal((await store.snapshot(root)).changes.length, 1);
 });
 
 // ------------

@@ -62,8 +62,7 @@ function snapshot(fields: Partial<Snapshot>): Snapshot {
     how: tree("how", []),
     changes: [],
     removals: [],
-    batches: [],
-    chats: [],
+    batch: null,
     notice: null,
     ...fields,
   };

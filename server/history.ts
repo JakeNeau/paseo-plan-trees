@@ -2,7 +2,6 @@ import { z } from "zod";
 import {
   type Batch,
   type Change,
-  chatSchema,
   type Item,
   itemIdSchema,
   itemSchema,
@@ -35,8 +34,6 @@ import {
 } from "./reversal.ts";
 import { describeChange } from "./summary.ts";
 
-/** Each batch holds whole tickets, and every agent leaves one behind. */
-const MAX_BATCHES = 50;
 /** Records and removals that the user has seen stay this long, and the latest ones stay longer. */
 const KEPT_DAYS = 30;
 const KEPT_COUNT = 200;
@@ -85,7 +82,7 @@ const displacedSchema = z.object({
 
 const appliedSchema = z.object({
   id: z.string(),
-  agentId: z.string(),
+  author: z.string(),
   count: z.number(),
   deltas: z.array(deltaSchema),
   /** The records of the same items before the batch. Null where there was none. */
@@ -97,12 +94,9 @@ const appliedSchema = z.object({
 export const historySchema = z.object({
   records: z.array(recordSchema),
   removals: z.array(removedSchema),
-  /** Oldest first. */
-  batches: z.array(appliedSchema),
-  /** Keeps the chats of removed items, so that restoring an item restores its chat. */
-  chats: z.array(chatSchema),
+  /** The last changes that an agent applied together. */
+  batch: appliedSchema.nullable(),
   displaced: z.array(displacedSchema),
-  /** A problem that the user should know about. */
 });
 
 export type ChangeRecord = z.infer<typeof recordSchema>;
@@ -111,7 +105,7 @@ type Displaced = z.infer<typeof displacedSchema>;
 type Applied = z.infer<typeof appliedSchema>;
 export type History = z.infer<typeof historySchema>;
 
-export const EMPTY_HISTORY: History = { records: [], removals: [], batches: [], chats: [], displaced: [] };
+export const EMPTY_HISTORY: History = { records: [], removals: [], batch: null, displaced: [] };
 
 export interface Project {
   readonly documents: Documents;
@@ -126,7 +120,6 @@ export interface Occasion {
 
 export interface AgentCall extends Occasion {
   readonly operations: readonly Operation[];
-  readonly agentId: string;
   readonly author: string;
 }
 
@@ -164,7 +157,7 @@ export function changedByAgent(project: Project, call: AgentCall): Project {
   const earlier = new Map(project.history.records.map((record) => [keyOfDelta(record.delta), record]));
   const batch: Applied = {
     id: call.newId(),
-    agentId: call.agentId,
+    author: call.author,
     count: deltas.filter((delta) => !delta.before || !delta.after || targets.has(keyOfDelta(delta))).length,
     deltas,
     records: deltas.map((delta) => ({
@@ -174,8 +167,7 @@ export function changedByAgent(project: Project, call: AgentCall): Project {
     })),
     removalIds: removals.map(({ id }) => id),
   };
-  const others = history.batches.filter(({ agentId }) => agentId !== call.agentId);
-  return { documents, history: { ...history, batches: [...others, batch].slice(-MAX_BATCHES) } };
+  return { documents, history: { ...history, batch } };
 }
 
 interface Progress {
@@ -520,8 +512,8 @@ function revertedRecord(documents: Documents, { delta, linkText, lostLink }: Cha
 }
 
 function withoutBatch({ documents, history }: Project, id: string, occasion: Occasion): Project {
-  const batch = history.batches.find((candidate) => candidate.id === id);
-  if (!batch) throw new RejectedChange("These changes can no longer be undone together.");
+  const { batch } = history;
+  if (batch?.id !== id) throw new RejectedChange("These changes can no longer be undone together.");
   const next = reverted(documents, batch.deltas);
   const adjusted = afterReversal(history, documents, next, occasion);
   const current = new Map(history.records.map((record) => [keyOfDelta(record.delta), record]));
@@ -539,7 +531,7 @@ function withoutBatch({ documents, history }: Project, id: string, occasion: Occ
       ...adjusted,
       records: [...adjusted.records.filter(({ delta }) => !affected.has(keyOfDelta(delta))), ...earlier],
       removals: adjusted.removals.filter((removal) => !batch.removalIds.includes(removal.id)),
-      batches: adjusted.batches.filter((candidate) => candidate.id !== id),
+      batch: null,
     },
   };
 }
@@ -731,13 +723,10 @@ export function removalsOf({ documents, history }: Project): Removal[] {
     }));
 }
 
-export function batchesOf({ documents, history }: Project): Batch[] {
-  return history.batches.map(({ id, agentId, count, deltas }) => ({
-    id,
-    agentId,
-    count,
-    canUndo: refusalOf(() => reverted(documents, deltas)) === null,
-  }));
+export function batchOf({ documents, history }: Project): Batch | null {
+  if (history.batch === null) return null;
+  const { id, author, count, deltas } = history.batch;
+  return { id, author, count, canUndo: refusalOf(() => reverted(documents, deltas)) === null };
 }
 
 function refusalOf(attempt: () => unknown): string | null {
@@ -759,7 +748,7 @@ function mapDeltas(history: History, change: (delta: Delta) => Delta): History {
   return {
     ...history,
     records: history.records.map((record) => ({ ...record, delta: change(record.delta) })),
-    batches: history.batches.map((batch) => ({ ...batch, deltas: batch.deltas.map(change) })),
+    batch: history.batch && { ...history.batch, deltas: history.batch.deltas.map(change) },
   };
 }
 

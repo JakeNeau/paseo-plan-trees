@@ -69,7 +69,7 @@ function markersOf(files: readonly string[]): { marker: string; copy: string; se
 async function sentencesOf(path: string): Promise<string> {
   const kind = KEPT_COPY.exec(path)?.[1];
   if (kind === "state") {
-    return `The marks, Undo records, and chats of this plan were lost, because their file was damaged. The old file is at ${path}.`;
+    return `The marks and Undo records of this plan were lost, because their file was damaged. The old file is at ${path}.`;
   }
   if (kind === "journal") {
     return `A change to the plan was interrupted, and its recovery file is damaged. Check both trees. The file is at ${path}.`;

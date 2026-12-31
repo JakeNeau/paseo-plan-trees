@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { PlanStore } from "../server/store.ts";
 import type { Operation } from "../shared/contract.ts";
 
-const AGENT = { id: "agent-1", name: "Planner" };
+const AGENT = "Planner";
 const LUNCH: Operation = { type: "add", tree: "what", id: "aaaaaa", parentId: null, kind: "want", text: "Lunch" };
 
 async function repository() {
@@ -21,6 +21,13 @@ async function repository() {
     });
   git("init", "--quiet");
   return { home, root, git, store: new PlanStore({ home }) };
+}
+
+/** The first block of that language in the description that other programs follow. */
+async function documentedExample(language: string): Promise<string> {
+  const format = await readFile(new URL("../docs/reference/file-format.md", import.meta.url), "utf8");
+  const start = format.indexOf(`\`\`\`${language}\n`) + language.length + 4;
+  return format.slice(start, format.indexOf("```", start));
 }
 
 test("a new checkout has no marks, although the plan was marked where an agent changed it", async () => {
@@ -60,7 +67,7 @@ test("a local folder that Git tracks is refused, so a committed journal writes n
   const target = join(home, "outside.txt");
   const entry = { path: target, name: "outside.txt", realBelow: null, before: "aGk=", after: null };
   await mkdir(local, { recursive: true });
-  await writeFile(join(local, "paseo.journal.applying.json"), JSON.stringify({ id: "a", entries: [entry] }));
+  await writeFile(join(local, "history.journal.applying.json"), JSON.stringify({ id: "a", entries: [entry] }));
   await cp(join(root, "plan-trees"), join(home, "untracked", "plan-trees"), { recursive: true });
   git("add", "--all");
 
@@ -93,15 +100,29 @@ test("another program that holds the lock of the file format keeps the plugin ou
   assert.deepEqual(changes, []);
 });
 
+test("a change that another program recorded as documented has a mark, and can be undone", async () => {
+  const { root, store } = await repository();
+  const plans = join(root, "plan-trees");
+  await mkdir(join(plans, ".local"), { recursive: true });
+  await writeFile(join(plans, "plan.what.md"), await documentedExample("markdown"));
+  await writeFile(join(plans, ".local", "history.json"), await documentedExample("json"));
+
+  const { changes } = await store.snapshot(root);
+  await store.undo(root, { type: "change", id: "c739a4" });
+
+  assert.deepEqual(changes.map(({ itemId, author }) => ({ itemId, author })), [{ itemId: "d4e5f6", author: "Planner" }]);
+  assert.match(await readFile(join(plans, "plan.what.md"), "utf8"), /- Diets \^d4e5f6/);
+});
+
 test("the local files of another program stay unchanged, also temporary ones", async () => {
   const { root, store } = await repository();
   await store.changeAsAgent(root, AGENT, [LUNCH]);
   const local = join(root, "plan-trees", ".local");
   await writeFile(join(local, "other.json.abc123.tmp"), "theirs");
-  await writeFile(join(local, "paseo.json.abc123.tmp"), "left by a crash");
+  await writeFile(join(local, "history.json.abc123.tmp"), "left by a crash");
 
   await store.snapshot(root);
 
-  assert.deepEqual((await readdir(local)).toSorted(), [".gitignore", "lock", "other.json.abc123.tmp", "paseo.json"]);
+  assert.deepEqual((await readdir(local)).toSorted(), [".gitignore", "history.json", "lock", "other.json.abc123.tmp"]);
   assert.equal(await readFile(join(local, "other.json.abc123.tmp"), "utf8"), "theirs");
 });

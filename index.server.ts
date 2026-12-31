@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { aiRole, chatKeeper, contributeAi } from "./server/chat.ts";
+import { aiRole, chatKeeper, contributeAi, planChats } from "./server/chat.ts";
 import { RejectedChange } from "./server/operations.ts";
 import { PlanStore } from "./server/store.ts";
 import { AGENT_INSTRUCTIONS, agentTools } from "./server/tools.ts";
@@ -18,15 +18,16 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(readRpc, async ({ workspaceId, known }, { paseo }) => {
     const directory = await directoryOf(paseo, workspaceId);
-    const { snapshot, removedChats, newPlanFolders } = await store.read(directory);
-    keepChats(paseo, directory, snapshot.chats, removedChats).catch((error) => {
+    const { snapshot, newPlanFolders } = await store.read(directory);
+    const chats = await planChats(paseo, snapshot);
+    keepChats(paseo, directory, chats).catch((error) => {
       console.error("The plan chats could not follow their items", error);
     });
     // The store returns the same snapshot until the plan changes.
     const version = versions.get(snapshot) ?? createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
     versions.set(snapshot, version);
     // Clients poll, and mockups are too large to send again when nothing changed.
-    return { version, snapshot: version === known ? null : snapshot, newPlanFolders };
+    return { version, snapshot: version === known ? null : snapshot, newPlanFolders, chats: chats.present };
   });
   server.handle(changeRpc, async ({ workspaceId, operation, newPlanFolder }, { paseo }) => {
     return outcomeOf(store.changeAsUser(await directoryOf(paseo, workspaceId), operation, newPlanFolder));

@@ -5,7 +5,7 @@ import {
   startChatRpc,
   startSearchRpc,
 } from "../shared/ai.ts";
-import type { Chat, Item, Snapshot, TreeKind } from "../shared/contract.ts";
+import { type Chat, chatSchema, type Item, type Snapshot, type TreeKind } from "../shared/contract.ts";
 import { aiSettings } from "../shared/settings.ts";
 import {
   AiRefusal,
@@ -21,7 +21,6 @@ import {
 /** The part of the plan store that the AI features use. */
 export interface AiStore {
   snapshot(directory: string): Promise<Snapshot>;
-  setChat(directory: string, chat: Chat): Promise<void>;
 }
 
 export interface AiDependencies {
@@ -70,6 +69,59 @@ export function aiRole(request: {
 }): "search" | "chat" | null {
   const role = request.labels[ROLE_LABEL];
   return role === "search" || role === "chat" ? role : null;
+}
+
+// ------------
+// Which chat belongs to which item
+// ------------
+
+/** Paseo holds these links, because the files of a plan must not depend on one program. */
+const FOLDER_LABEL = "plan-trees.folder";
+const TREE_LABEL = "plan-trees.tree";
+const ITEM_LABEL = "plan-trees.item";
+const PAGE_SIZE = 100;
+
+type AgentPage = Awaited<ReturnType<Paseo["agents"]["list"]>>;
+
+export interface PlanChats {
+  /** The chats of the items that are in the trees. */
+  readonly present: readonly Chat[];
+  readonly removed: readonly Chat[];
+}
+
+export async function planChats(paseo: Paseo, snapshot: Snapshot): Promise<PlanChats> {
+  const chats = await chatsIn(paseo, snapshot.folder);
+  const isPresent = ({ tree, itemId }: Chat) => snapshot[tree].items.some(({ id }) => id === itemId);
+  return {
+    present: chats.filter(isPresent),
+    // An unreadable file says nothing about which items still exist.
+    removed: chats.filter((chat) => snapshot[chat.tree].problem === null && !isPresent(chat)),
+  };
+}
+
+async function chatsIn(paseo: Paseo, folder: string): Promise<Chat[]> {
+  const chats: Chat[] = [];
+  let cursor: string | null = null;
+  do {
+    const { entries, pageInfo }: AgentPage = await paseo.agents.list({
+      filter: {
+        labels: { [ROLE_LABEL]: "chat", [FOLDER_LABEL]: folder },
+        includeArchived: true,
+        includeBackground: true,
+      },
+      page: { limit: PAGE_SIZE, ...(cursor === null ? {} : { cursor }) },
+    });
+    chats.push(...entries.flatMap(({ agent }) => chatOf(agent)));
+    cursor = pageInfo.nextCursor;
+  } while (cursor !== null);
+  // The host can list the same agents in another order each time.
+  return chats.toSorted((one, other) => one.agentId.localeCompare(other.agentId));
+}
+
+/** Empty for an agent whose labels do not name an item. */
+function chatOf({ id, labels }: AgentPage["entries"][number]["agent"]): Chat[] {
+  const chat = chatSchema.safeParse({ tree: labels?.[TREE_LABEL], itemId: labels?.[ITEM_LABEL], agentId: id });
+  return chat.success ? [chat.data] : [];
 }
 
 // ------------
@@ -138,9 +190,8 @@ class ItemChats {
     const item = snapshot[input.tree].items.find(({ id }) => id === input.itemId);
     if (!item) return refused("This item no longer exists.");
 
-    const chat = snapshot.chats.find(
-      ({ tree, itemId }) => tree === input.tree && itemId === input.itemId,
-    );
+    const { present } = await planChats(input.paseo, snapshot);
+    const chat = present.find(({ tree, itemId }) => tree === input.tree && itemId === input.itemId);
     if (chat) {
       const agent = input.paseo.agents.ref(chat.agentId);
       if ((await agent.refresh()) !== null) {
@@ -160,7 +211,7 @@ class ItemChats {
   }
 
   async #create(input: ChatMessage, item: Item, snapshot: Snapshot, model: string): Promise<string> {
-    const { paseo, workspaceId, directory, tree, message } = input;
+    const { paseo, workspaceId, tree, message } = input;
     const config = await limitedConfig(
       paseo,
       model,
@@ -170,7 +221,12 @@ class ItemChats {
       config: { ...config, systemPrompt: CHAT_INSTRUCTIONS },
       title: `Chat: ${item.text}`.slice(0, MAX_TITLE_LENGTH),
       background: true,
-      labels: { [ROLE_LABEL]: "chat" },
+      labels: {
+        [ROLE_LABEL]: "chat",
+        [FOLDER_LABEL]: snapshot.folder,
+        [TREE_LABEL]: tree,
+        [ITEM_LABEL]: item.id,
+      },
       prompt: message,
       // An attachment keeps the plan data out of the user's own message in the conversation.
       attachments: [
@@ -182,12 +238,6 @@ class ItemChats {
         },
       ],
     });
-    try {
-      await this.#store.setChat(directory, { tree, itemId: item.id, agentId: agent.id });
-    } catch (error) {
-      await agent.archive();
-      throw error;
-    }
     return agent.id;
   }
 }
@@ -223,10 +273,7 @@ const ITEM_REMOVED = "plan-trees.item-removed";
 export type KeepChats = (
   paseo: Paseo,
   directory: string,
-  /** Every chat that the plugin remembers. */
-  chats: readonly Chat[],
-  /** The agents of the chats whose items are removed. */
-  removedChats: readonly string[],
+  chats: PlanChats,
 ) => Promise<void>;
 
 /**
@@ -238,23 +285,20 @@ export function chatKeeper(): KeepChats {
   const settled = new Map<string, string>();
   const working = new Set<string>();
   let isFirstCall = true;
-  return async (paseo, directory, chats, removedChats) => {
+  return async (paseo, directory, { present, removed }) => {
     if (isFirstCall) {
       isFirstCall = false;
       discardLeftovers(paseo).catch((error) => {
         console.error("Leftover search helpers could not be removed", error);
       });
     }
-    const kept = chats
-      .map(({ agentId }) => agentId)
-      .filter((agentId) => !removedChats.includes(agentId));
-    const state = JSON.stringify([removedChats, kept]);
+    const state = JSON.stringify([removed, present]);
     if (working.has(directory) || settled.get(directory) === state) return;
     working.add(directory);
     try {
       const done = await Promise.all([
-        ...removedChats.map((agentId) => logged(archiveChat(paseo, agentId))),
-        ...kept.map((agentId) => logged(restoreChat(paseo, agentId))),
+        ...removed.map(({ agentId }) => logged(archiveChat(paseo, agentId))),
+        ...present.map(({ agentId }) => logged(restoreChat(paseo, agentId))),
       ]);
       if (done.every(Boolean)) settled.set(directory, state);
     } finally {

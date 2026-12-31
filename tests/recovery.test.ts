@@ -21,7 +21,7 @@ import { EMPTY_HISTORY, type History, withoutOldEntries } from "../server/histor
 import { PlanStore } from "../server/store.ts";
 import type { Operation } from "../shared/contract.ts";
 
-const PLANNER = { id: "agent-1", name: "Planner" };
+const PLANNER = "Planner";
 const WHAT = "# Meals\n\n- Section ^aaaaaa\n  - Lunch ^bbbbbb\n- Other ^cccccc\n";
 const HOW = "# Release\n\n- [ ] Planner ^dddddd\n  what: ^bbbbbb\n- [ ] Storage ^eeeeee\n";
 
@@ -103,11 +103,11 @@ class FailingDisk implements Disk {
 
 /** Every file of the plan, and what the panel shows about the changes. */
 async function contentOf(store: PlanStore, root: string, plans: string): Promise<string> {
-  const { changes, removals, batches } = await store.snapshot(root);
+  const { changes, removals, batch } = await store.snapshot(root);
   const entries = await readdir(plans, { recursive: true, withFileTypes: true });
   const paths = entries.filter((entry) => entry.isFile() && !entry.parentPath.endsWith(".local")).map((entry) => join(entry.parentPath, entry.name)).toSorted();
   const files = await Promise.all(paths.map(async (path) => [path.slice(plans.length), await readFile(path, "utf8")]));
-  const marks = [changes.map(({ itemId, summary }) => [itemId, summary]), removals.map(({ text }) => text), batches.length];
+  const marks = [changes.map(({ itemId, summary }) => [itemId, summary]), removals.map(({ text }) => text), batch !== null];
   return JSON.stringify([files, marks], null, 1);
 }
 
@@ -132,7 +132,7 @@ const SCENARIOS: Record<string, Scenario> = {
   },
   "an undone call": {
     prepare: (store, root) => store.changeAsAgent(root, PLANNER, ACROSS),
-    change: async (store, root) => store.undo(root, { type: "batch", id: (await store.snapshot(root)).batches[0].id }),
+    change: async (store, root) => store.undo(root, { type: "batch", id: (await store.snapshot(root)).batch!.id }),
   },
 };
 
@@ -236,13 +236,13 @@ test("a damaged state file is kept, and the notice stays until the user saw it a
   const store = storeOn(NODE_DISK);
   await store.changeAsAgent(root, PLANNER, [REMOVAL]);
   const state = join(home, "project", "plan-trees", ".local");
-  const name = (await readdir(state)).find((file) => file === "paseo.json")!;
+  const name = (await readdir(state)).find((file) => file === "history.json")!;
   await writeFile(join(state, name), '{"version":2,"rec');
 
   const { notice, removals } = (await store.read(root)).snapshot;
 
   assert.deepEqual(removals, []);
-  assert.match(notice!, /marks, Undo records, and chats of this plan were lost/);
+  assert.match(notice!, /marks and Undo records of this plan were lost/);
   assert.equal(await readFile(keptPath(notice), "utf8"), '{"version":2,"rec');
   await store.changeAsAgent(root, PLANNER, [{ ...REMOVAL, id: "cccccc" }]);
   assert.equal((await storeOn(NODE_DISK).snapshot(root)).notice, notice);
@@ -255,7 +255,7 @@ test("a damaged journal is kept with a notice", async () => {
   const store = storeOn(NODE_DISK);
   await store.changeAsAgent(root, PLANNER, [REMOVAL]);
   const state = join(home, "project", "plan-trees", ".local");
-  const name = (await readdir(state)).find((file) => file === "paseo.json")!;
+  const name = (await readdir(state)).find((file) => file === "history.json")!;
   await writeFile(join(state, name.replace(".json", ".journal.applying.json")), "{");
 
   const { notice, removals } = await store.snapshot(root);
@@ -462,13 +462,13 @@ test("two problems at the same time both show a notice", async (context) => {
   context.mock.method(console, "error", () => undefined);
   const { home, root, storeOn } = await editedAfterCrash("before");
   const state = join(home, "project", "plan-trees", ".local");
-  const name = (await readdir(state)).find((file) => file === "paseo.json");
+  const name = (await readdir(state)).find((file) => file === "history.json");
   await writeFile(join(state, name ?? "missing"), "{");
 
   const { notice } = await storeOn(NODE_DISK).snapshot(root);
 
   assert.match(notice!, /plan\.what\.md was edited/);
-  assert.match(notice!, /marks, Undo records, and chats of this plan were lost/);
+  assert.match(notice!, /marks and Undo records of this plan were lost/);
 });
 
 // ------------
@@ -619,7 +619,7 @@ test("the changes of several processes at once all arrive", async (context) => {
 test("temporary files of a dead process go away, and those of a live one stay", async (context) => {
   const { home, root, storeOn } = await mealProject();
   const state = join(home, "project", "plan-trees", ".local");
-  const leftovers = ["paseo.json.abc123.tmp", "paseo.journal.staging.json.abc123.tmp"];
+  const leftovers = ["history.json.abc123.tmp", "history.journal.staging.json.abc123.tmp"];
   await Promise.all(leftovers.map((file) => writeFile(join(state, file), "{")));
   const other = startOther(context, "pause", home, "x");
   await once(other, "message");

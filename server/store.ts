@@ -1,10 +1,10 @@
 import { basename, join } from "node:path";
 import { z } from "zod";
-import type { Chat, Operation, Snapshot, Tree, TreeKind, UndoTarget } from "../shared/contract.ts";
+import type { Operation, Snapshot, Tree, TreeKind, UndoTarget } from "../shared/contract.ts";
 import type { Ticket } from "../shared/ticket.ts";
 import { type Disk, FileCache, type FileContent, NODE_DISK, NOT_A_FILE, randomId } from "./files.ts";
 import {
-  batchesOf,
+  batchOf,
   changedByAgent,
   changedByUser,
   changesOf,
@@ -32,9 +32,7 @@ const TREES: readonly TreeKind[] = ["what", "how"];
 
 const NEWLINE = 0x0a;
 
-const STATE_VERSION = 2;
-/** The first version held suggestions, which are discarded, and had no version number. */
-const suggestionStateSchema = z.object({ suggestions: z.array(z.unknown()), version: z.undefined() });
+const STATE_VERSION = 1;
 const stateSchema = historySchema.extend({ version: z.literal(STATE_VERSION) });
 
 /** Other programs can edit the plan at any time, but rarely during the few milliseconds of a change. */
@@ -53,17 +51,11 @@ interface Loaded extends Project {
   readonly notice: string | null;
 }
 
-interface Reading {
-  readonly snapshot: Snapshot;
-  /** Agents of chats whose item is no longer in a tree. Their mapping stays, so restoring the item restores its chat. */
-  readonly removedChats: string[];
-}
-
 /** What the store remembers about one `plan-trees` folder between two calls. */
 interface FolderMemory {
   readonly cache: FileCache;
   loaded?: Loaded;
-  reading?: { readonly of: Loaded; readonly result: Reading };
+  reading?: { readonly of: Loaded; readonly snapshot: Snapshot };
   /** The notice files behind the last reading for the panel. */
   shownNoticeFiles: readonly string[];
 }
@@ -94,18 +86,18 @@ export class PlanStore {
   }
 
   async snapshot(directory: string): Promise<Snapshot> {
-    return this.#inTurn(directory, async (folder) => this.#readingOf(await this.#current(folder)).snapshot);
+    return this.#inTurn(directory, async (folder) => this.#snapshotOf(await this.#current(folder)));
   }
 
   /**
    * For the panel, because the user counts as having seen the notice afterwards. Returns the same
    * snapshot until the plan changes. The caller must not change it.
    */
-  async read(directory: string): Promise<Reading & Pick<PlanPlace, "newPlanFolders">> {
+  async read(directory: string): Promise<{ snapshot: Snapshot } & Pick<PlanPlace, "newPlanFolders">> {
     return this.#inTurn(directory, async (folder, { newPlanFolders }) => {
       const loaded = await this.#current(folder);
       this.#memoryOf(folder).shownNoticeFiles = loaded.noticeFiles;
-      return { ...this.#readingOf(loaded), newPlanFolders };
+      return { snapshot: this.#snapshotOf(loaded), newPlanFolders };
     });
   }
 
@@ -124,19 +116,10 @@ export class PlanStore {
     });
   }
 
-  /** Applies all operations or none, across both trees. */
-  async changeAsAgent(
-    directory: string,
-    agent: { readonly id: string; readonly name: string },
-    operations: readonly Operation[],
-  ): Promise<void> {
+  /** Applies all operations or none, across both trees. The author is only a name for the user to read. */
+  async changeAsAgent(directory: string, author: string, operations: readonly Operation[]): Promise<void> {
     await this.#change(directory, (project) =>
-      changedByAgent(project, {
-        operations,
-        agentId: agent.id,
-        author: agent.name,
-        ...this.#occasion(),
-      }),
+      changedByAgent(project, { operations, author, ...this.#occasion() }),
     );
   }
 
@@ -149,13 +132,6 @@ export class PlanStore {
 
   async undo(directory: string, target: UndoTarget): Promise<void> {
     await this.#change(directory, (project) => undone(project, target, this.#occasion()), { dismissesNotices: true });
-  }
-
-  async setChat(directory: string, chat: Chat): Promise<void> {
-    await this.#change(directory, ({ documents, history }) => {
-      const others = history.chats.filter(({ tree, itemId }) => tree !== chat.tree || itemId !== chat.itemId);
-      return { documents, history: { ...history, chats: [...others, chat] } };
-    });
   }
 
   async #change(
@@ -232,10 +208,9 @@ export class PlanStore {
 
   async #save(before: Loaded, after: Project): Promise<void> {
     const history = withoutOldEntries(after.history, this.#options.now());
-    const isTreeChanged = TREES.some((tree) => after.documents.get(tree) !== before.documents.get(tree));
-    const isIdNeeded = isTreeChanged || history.chats !== before.history.chats;
+    const isIdNeeded = TREES.some((tree) => after.documents.get(tree) !== before.documents.get(tree));
     const changed = [...after.documents].filter(
-      // A link or a chat would lose an item whose ID exists only in memory.
+      // A link would lose an item whose ID exists only in memory.
       ([tree, document]) => document !== before.documents.get(tree) || (isIdNeeded && document.hasUnwrittenIds),
     );
     const changes = changed.flatMap(([tree, document]): FileChange[] => [
@@ -341,10 +316,10 @@ export class PlanStore {
     return EMPTY_HISTORY;
   }
 
-  #readingOf(loaded: Loaded): Reading {
+  #snapshotOf(loaded: Loaded): Snapshot {
     const memory = this.#memoryOf(loaded.folder);
-    if (memory.reading?.of !== loaded) memory.reading = { of: loaded, result: readingOf(loaded) };
-    return memory.reading.result;
+    if (memory.reading?.of !== loaded) memory.reading = { of: loaded, snapshot: snapshotOf(loaded) };
+    return memory.reading.snapshot;
   }
 
   #occasion(): Occasion {
@@ -372,11 +347,11 @@ function statePath(folder: string): string {
 }
 
 /**
- * The names of all files that the store keeps for a plan start with this path and a dot. Other
- * programs can keep files under their own name in the same folder.
+ * The names of all files that the store keeps for a plan start with this path and a dot. They are
+ * part of the file format, so nothing in them may depend on the program that wrote them.
  */
 function statePrefix(folder: string): string {
-  return join(localFolder(folder), "paseo");
+  return join(localFolder(folder), "history");
 }
 
 /** Null when the default applies. */
@@ -386,12 +361,10 @@ function chosenFolder({ newPlanFolders }: PlanPlace, choice: string | undefined)
   throw new RejectedChange("A new plan cannot go in this folder any more. Choose the folder again.");
 }
 
-/** Null when the file is damaged, or comes from a newer version of the plugin. */
+/** Null when the file is damaged, or has a version that this program does not know. */
 function parseState(source: string): History | null {
   try {
-    const state: unknown = JSON.parse(source);
-    if (suggestionStateSchema.safeParse(state).success) return EMPTY_HISTORY;
-    const { version: _version, ...history } = stateSchema.parse(state);
+    const { version: _version, ...history } = stateSchema.parse(JSON.parse(source));
     return history;
   } catch {
     return null;
@@ -436,23 +409,15 @@ function validText({ bytes, text }: FileContent): string {
   throw new UnreadableTree(`Line ${line}: the text is not valid UTF-8.`);
 }
 
-function readingOf(loaded: Loaded): Reading {
-  const { chats } = loaded.history;
+function snapshotOf(loaded: Loaded): Snapshot {
   return {
-    snapshot: {
-      folder: loaded.folder,
-      what: toTree("what", loaded),
-      how: toTree("how", loaded),
-      changes: changesOf(loaded),
-      removals: removalsOf(loaded),
-      batches: batchesOf(loaded),
-      chats: chats.filter((chat) => hasItem(loaded, chat)),
-      notice: loaded.notice,
-    },
-    removedChats: chats
-      // An unreadable file says nothing about which items still exist.
-      .filter((chat) => loaded.documents.has(chat.tree) && !hasItem(loaded, chat))
-      .map(({ agentId }) => agentId),
+    folder: loaded.folder,
+    what: toTree("what", loaded),
+    how: toTree("how", loaded),
+    changes: changesOf(loaded),
+    removals: removalsOf(loaded),
+    batch: batchOf(loaded),
+    notice: loaded.notice,
   };
 }
 
@@ -467,8 +432,4 @@ function toTree(kind: TreeKind, { documents, problems }: Loaded): Tree {
     steps: kind === "how" ? stepStatuses(documents) : {},
     problem: problems.get(kind) ?? null,
   };
-}
-
-function hasItem({ documents }: Project, { tree, itemId }: Chat): boolean {
-  return documents.get(tree)?.items.some((item) => item.id === itemId) ?? false;
 }

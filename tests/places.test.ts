@@ -7,7 +7,7 @@ import { PlanStore } from "../server/store.ts";
 import type { Operation } from "../shared/contract.ts";
 
 const PLAN = "# Meals\n";
-const AGENT = { id: "agent-1", name: "Planner" };
+const AGENT = "Planner";
 
 /** A key that ends with a slash is an empty folder. */
 async function homeWith(files: Record<string, string>) {

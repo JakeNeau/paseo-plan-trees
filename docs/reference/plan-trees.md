@@ -99,8 +99,9 @@ Only one program at a time changes a plan. The plugin waits up to 10 seconds for
 [lock](file-format.md#change-the-plan). It then stops with the message "Another program is
 still changing this plan. Try again later."
 
-A change by another program appears in the panel like an edit by hand. It creates no mark,
-and the panel cannot undo it.
+A change by another program appears in the panel. If that program adds a record to the
+[history](file-format.md#history), the panel shows a mark and offers Undo, as for any agent.
+Otherwise the change counts as an edit by hand.
 
 ### Interrupted changes
 
@@ -118,10 +119,10 @@ The plugin never overwrites an edit that someone made in the meantime:
 After a repair around an edit, the panel shows a notice. It names a file in `plan-trees/.local/`
 that holds the earlier content of every file in the change:
 
-- `paseo.kept-completed-<id>.md` after the plugin completed the change.
-- `paseo.kept-undone-<id>.md` after the plugin undid the change.
+- `history.kept-completed-<id>.md` after the plugin completed the change.
+- `history.kept-undone-<id>.md` after the plugin undid the change.
 
-If the recovery file is damaged, the plugin keeps it as `paseo.kept-journal-<id>.json`. The
+If the recovery file is damaged, the plugin keeps it as `history.kept-journal-<id>.json`. The
 panel then asks the user to check both trees.
 
 A notice goes away when a panel has loaded it and the user then changes the plan or uses
@@ -194,11 +195,12 @@ changed, and the reason.
   returns to the nearest container that remains.
 - The panel cannot restore an item that the user deleted. Use version control.
 
-Marks and change records are not part of the plan. They stay in `plan-trees/.local/`, with the
-links between items and chats. The records contain the earlier text, tickets, and mockups.
+Marks and change records are not part of the plan. They stay in `plan-trees/.local/`, in a
+[format](file-format.md#history) that every program can use. The records contain the earlier
+text, tickets, and mockups. They do not identify agents.
 
 - The folder contains its own `.gitignore`, so Git ignores it without a change to yours.
-- Only a change through the plugin in this copy of the plan creates a mark. A new checkout
+- Only a change that a program records in this copy of the plan creates a mark. A new checkout
   has no marks, and a change that arrives through Git creates none.
 - `git clean -fdx` deletes the folder, and so does deleting the worktree that holds the plan.
 - The plugin creates the folder with the first change. Looking at a plan creates nothing.
@@ -208,9 +210,9 @@ links between items and chats. The records contain the earlier text, tickets, an
 - The plugin always keeps a change or a removal that the user has not looked at.
 - It keeps the others for 30 days, and always keeps the latest 200 changes and the latest
   200 removals. After that, the user cannot undo or restore them.
-- If the history file is damaged, the plugin keeps it as `paseo.kept-state-<id>.json` and
-  starts a new one. All marks, Undo and Restore records, and links between items and chats
-  are lost. The trees and tickets stay. The panel shows a notice, which goes away like the
+- If the history file is damaged, the plugin keeps it as `history.kept-state-<id>.json` and
+  starts a new one. All marks, and all Undo and Restore records, are lost. The trees, tickets,
+  and chats stay. The panel shows a notice, which goes away like the
   notices of [interrupted changes](#interrupted-changes).
 
 ## Panel
@@ -295,9 +297,13 @@ Every item has a chat. The tree itself has none.
 - **Start chat** starts a background Paseo agent. Its instructions tell it to ask one
   question at a time before it changes the trees.
 - The chat stays with the item when the item moves.
-- A line above the chat states how many items the last change affected. **Undo all**
-  takes back that change, which is one `plan_trees_change` call. The plugin tells the agent
-  to make one call in each reply, but does not enforce this.
+- Paseo stores which item a chat belongs to. The files of the plan do not name chats. After
+  you move or rename the folder that holds the plan, items start new chats. The earlier
+  chats stay in Paseo.
+- A line above the chat names the author of the last change to the plan, and states how many
+  items it affected. This can be another agent than the one in the chat. **Undo last
+  change** takes back that change, which is one `plan_trees_change` call. The plugin tells a
+  chat to make one call in each reply, but does not enforce this.
 - When an item is removed, the plugin archives its chat after the agent finishes. This
   happens the next time that a panel reads the plan. **Restore** also restores the chat.
 

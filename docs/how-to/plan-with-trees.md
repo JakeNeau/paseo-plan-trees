@@ -80,7 +80,8 @@ deeper.
 3. If the panel asks, choose a model of Claude, Codex, or OpenCode. The chat then starts.
 4. Answer the questions of the agent. It then updates both trees.
 
-**Undo all** takes back the last change in the chat. One reply can make several changes.
+**Undo last change** takes back the last change that any agent made to the plan. The line
+beside it names the author. One reply can make several changes.
 
 To use a chat that is already open instead, keep the panel in the Explorer beside
 it. Select a question, and choose **Edit** > **Ask in the open chat**. This puts a
@@ -132,8 +133,8 @@ control to review those edits.
   names a file with the earlier content, so you can copy back what you miss.
 - **The plan file cannot be read:** correct the line that the message names. If the plan file
   is a link, make sure that its target exists.
-- **The marks, Undo records, and chats of this plan were lost:** the history file was
-  damaged. The trees and tickets are not affected. The message names the old file.
+- **The marks and Undo records of this plan were lost:** the history file was
+  damaged. The trees, tickets, and chats are not affected. The message names the old file.
 
 ## Describe an item in a ticket
 

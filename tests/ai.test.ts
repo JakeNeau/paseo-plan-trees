@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { TIME_LIMIT_MS } from "../server/ai-search.ts";
-import { type AiStore, aiRole, CHAT_INSTRUCTIONS, chatKeeper, contributeAi } from "../server/chat.ts";
+import { type AiStore, aiRole, CHAT_INSTRUCTIONS, chatKeeper, contributeAi, planChats } from "../server/chat.ts";
 import { cancelSearchRpc, pollSearchRpc, startChatRpc, startSearchRpc } from "../shared/ai.ts";
 import type { Item, Snapshot } from "../shared/contract.ts";
 import { accessNote } from "../shared/settings.ts";
@@ -19,6 +19,12 @@ interface FakeAgent {
   finish: (result: { status: string; error?: string; lastMessage?: string }) => void;
 }
 
+interface AgentFilter {
+  labels: Record<string, string>;
+  includeArchived?: boolean;
+  includeBackground?: boolean;
+}
+
 const MODES = [
   { id: "bypass", label: "Bypass", colorTier: "dangerous", isUnattended: true },
   { id: "edits", label: "Accept edits", colorTier: "moderate" },
@@ -32,6 +38,8 @@ class FakeHost {
   refreshes = 0;
   /** Every agent ever created, also after deletion. */
   created: FakeAgent[] = [];
+  /** The host can return fewer agents than a request allows. */
+  pageSize = 100;
   creationGate: Promise<void> = Promise.resolve();
   /** False for a host such as Paseo 0.22.4, whose SDK can only archive. */
   canDelete = true;
@@ -41,12 +49,18 @@ class FakeHost {
     workspaces: { ref: () => ({ agents: { create: (options: object) => this.create(options) } }) },
     agents: {
       ref: (id: string) => this.handle(id),
-      list: async ({ filter }: { filter: { labels: Record<string, string>; includeBackground?: boolean } }) => ({
-        entries: this.created
+      list: async ({ filter, page }: { filter: AgentFilter; page?: { cursor?: string } }) => {
+        const matching = this.created
+          .filter(({ id }) => this.agents.has(id))
+          .filter(({ archivedAt }) => filter.includeArchived || archivedAt === null)
           .filter(({ options }) => filter.includeBackground || !options.background)
-          .filter(({ options }) => options.labels?.["plan-trees.role"] === filter.labels["plan-trees.role"])
-          .map(({ id, options }) => ({ agent: { id, labels: options.labels } })),
-      }),
+          .filter(({ options }) => Object.entries(filter.labels).every(([key, value]) => options.labels?.[key] === value))
+          .map(({ id, options }) => ({ agent: { id, labels: options.labels } }));
+        const start = Number(page?.cursor ?? 0);
+        const end = start + this.pageSize;
+        const nextCursor = end < matching.length ? String(end) : null;
+        return { entries: matching.slice(start, end), pageInfo: { nextCursor } };
+      },
     },
   };
 
@@ -133,8 +147,7 @@ function snapshotOf(what: Item[], how: Item[] = []): Snapshot {
     how: { ...tree, kind: "how", items: how },
     changes: [],
     removals: [],
-    batches: [],
-    chats: [],
+    batch: null,
     notice: null,
   };
 }
@@ -143,9 +156,6 @@ function setUp(snapshot: Snapshot, model: string | null = "claude/sonnet") {
   const host = new FakeHost();
   const store: AiStore = {
     snapshot: async () => structuredClone(snapshot),
-    setChat: async (_, chat) => {
-      snapshot.chats.push(chat);
-    },
   };
   const handlers = new Map<string, Handler>();
   const server = {
@@ -519,6 +529,59 @@ test("a chat keeps its agent after its item moves", async () => {
   assert.equal(host.created.length, 1);
 });
 
+test("a chat is found by its item, also when it is archived, and not from another plan", async () => {
+  const snapshot = snapshotOf([item("aa", "Diets"), item("bb", "Shopping")]);
+  const { host, chat } = setUp(snapshot);
+  await chat("aa", "First.");
+  host.created[0].archivedAt = "2026-01-01T12:00:00Z";
+  const paseo = host.paseo as unknown as Parameters<typeof planChats>[0];
+
+  const here = await planChats(paseo, snapshot);
+  const elsewhere = await planChats(paseo, { ...snapshot, folder: "other" });
+
+  assert.deepEqual(here, { present: [{ tree: "what", itemId: "aa", agentId: "agent-1" }], removed: [] });
+  assert.deepEqual(elsewhere, { present: [], removed: [] });
+});
+
+test("chats on every page of the host's list are found", async () => {
+  const snapshot = snapshotOf([item("aa", "Diets"), item("bb", "Shopping")]);
+  const { host, chat } = setUp(snapshot);
+  await chat("aa", "First.");
+  await chat("bb", "Second.");
+  host.pageSize = 1;
+
+  const { present } = await planChats(host.paseo as unknown as Parameters<typeof planChats>[0], snapshot);
+
+  assert.deepEqual(present.map(({ itemId }) => itemId), ["aa", "bb"]);
+});
+
+test("the order of the host's list does not affect the chats", async () => {
+  const snapshot = snapshotOf([item("aa", "Diets"), item("bb", "Shopping")]);
+  const { host, chat } = setUp(snapshot);
+  await chat("aa", "First.");
+  await chat("bb", "Second.");
+  const paseo = host.paseo as unknown as Parameters<typeof planChats>[0];
+
+  const before = await planChats(paseo, snapshot);
+  host.created.reverse();
+  const after = await planChats(paseo, snapshot);
+
+  assert.deepEqual(after, before);
+});
+
+test("a chat counts as removed when its item is gone, but not when the file cannot be read", async () => {
+  const snapshot = snapshotOf([item("aa", "Diets")]);
+  const { host, chat } = setUp(snapshot);
+  await chat("aa", "First.");
+  const paseo = host.paseo as unknown as Parameters<typeof planChats>[0];
+
+  const gone = await planChats(paseo, { ...snapshot, what: { ...snapshot.what, items: [] } });
+  const unreadable = await planChats(paseo, { ...snapshot, what: { ...snapshot.what, items: [], problem: "Line 3." } });
+
+  assert.deepEqual(gone, { present: [], removed: [{ tree: "what", itemId: "aa", agentId: "agent-1" }] });
+  assert.deepEqual(unreadable, { present: [], removed: [] });
+});
+
 test("a chat without a chosen model is refused", async () => {
   const { host, chat } = setUp(snapshotOf([item("aa", "Diets")]), null);
 
@@ -544,22 +607,23 @@ test("a chat of a removed item is refused", async () => {
 async function keptChat() {
   const host = new FakeHost();
   await host.create({});
-  const removed: string[] = [];
+  let isRemoved = false;
   const keep = chatKeeper();
   const paseo = host.paseo as unknown as Parameters<typeof keep>[0];
   const chat = { tree: "what" as const, itemId: "aa", agentId: "agent-1" };
+  const readAgain = () => keep(paseo, "/project", isRemoved ? { present: [], removed: [chat] } : { present: [chat], removed: [] });
   return {
     host,
     agent: host.created[0],
     removeItem: () => {
-      removed.push("agent-1");
-      return keep(paseo, "/project", [chat], [...removed]);
+      isRemoved = true;
+      return readAgain();
     },
     restoreItem: () => {
-      removed.pop();
-      return keep(paseo, "/project", [chat], [...removed]);
+      isRemoved = false;
+      return readAgain();
     },
-    readAgain: () => keep(paseo, "/project", [chat], [...removed]),
+    readAgain,
   };
 }
 
@@ -635,7 +699,7 @@ test("a running search of this plugin process survives the removal of leftovers"
   await search();
   await settle();
 
-  await chatKeeper()(host.paseo as unknown as Parameters<ReturnType<typeof chatKeeper>>[0], "/project", [], []);
+  await chatKeeper()(host.paseo as unknown as Parameters<ReturnType<typeof chatKeeper>>[0], "/project", { present: [], removed: [] });
   await settle();
 
   assert.equal(host.agents.size, 1);

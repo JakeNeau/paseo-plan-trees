@@ -48,8 +48,7 @@ function snapshot(changes: Change[], removals: Removal[] = []): Snapshot {
     how: tree("how"),
     changes,
     removals,
-    batches: [],
-    chats: [],
+    batch: null,
     notice: null,
   };
 }

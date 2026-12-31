@@ -8,6 +8,7 @@ import type { Batch, Item, TreeKind } from "../shared/contract.ts";
 import { Button, fontSize, type Theme } from "./controls.tsx";
 import { messageFor } from "./error-text.ts";
 import { ModelNotice, useReadModel } from "./model-notice.tsx";
+import { countOf } from "./rows.ts";
 
 /** Leaves room for a few messages above the composer when the parent sets no height. */
 const MIN_CONVERSATION_HEIGHT = 360;
@@ -20,7 +21,7 @@ interface ItemChatProps {
   item: Item;
   /** Null until the chat of the item starts. */
   agentId: string | null;
-  /** The latest changes by the agent of this chat. */
+  /** The last changes by any agent, which can be another one than the agent of this chat. */
   batch: Batch | null;
   onUndo: (batchId: string) => void;
 }
@@ -201,10 +202,10 @@ function LastChange({
     >
       <Icon name="GitCompareArrows" size={14} color={colors.foregroundMuted} />
       <Text style={{ flex: 1, minWidth: 160, color: colors.foreground, fontSize: fontSize(theme, "sm") }}>
-        {`The last change in this chat affected ${batch.count} ${batch.count === 1 ? "item" : "items"}`}
+        {`The last change to the plan, by ${batch.author}, affected ${countOf(batch.count, "item")}`}
       </Text>
       {batch.canUndo ? (
-        <Button theme={theme} label="Undo all" icon="Undo2" onPress={() => onUndo(batch.id)} />
+        <Button theme={theme} label="Undo last change" icon="Undo2" onPress={() => onUndo(batch.id)} />
       ) : null}
     </View>
   );

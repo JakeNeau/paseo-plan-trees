@@ -7,7 +7,7 @@ import {
 import { Icon, Loading, ScrollView } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, type RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, type ScrollView as NativeScrollView, Text, View } from "react-native";
-import type { Item, Snapshot, TreeKind } from "../shared/contract.ts";
+import type { Chat, Item, Snapshot, TreeKind } from "../shared/contract.ts";
 import { isTabShown, newlySeen } from "./attention.ts";
 import {
   Button,
@@ -383,7 +383,7 @@ function Plan({
       theme={theme}
       index={index}
       item={chat}
-      scrolls={chatOf(snapshot, tree, chat).agentId === null}
+      scrolls={chatAgentOf(plans.chats, tree, chat) === null}
       onClose={() => setChatting(null)}
     >
       <ItemChat
@@ -392,7 +392,8 @@ function Plan({
         workspaceId={workspaceId}
         tree={tree}
         item={chat}
-        {...chatOf(snapshot, tree, chat)}
+        agentId={chatAgentOf(plans.chats, tree, chat)}
+        batch={snapshot.batch}
         onUndo={(id) => plans.undo({ type: "batch", id })}
       />
     </ChatPane>
@@ -549,9 +550,8 @@ function linksOf(indexes: PerTree<TreeIndex>, tree: TreeKind, item: Item): reado
     .map(({ id }) => id);
 }
 
-function chatOf({ chats, batches }: Snapshot, tree: TreeKind, item: Item) {
-  const agentId = chats.find((chat) => chat.tree === tree && chat.itemId === item.id)?.agentId ?? null;
-  return { agentId, batch: batches.find((batch) => batch.agentId === agentId) ?? null };
+function chatAgentOf(chats: readonly Chat[], tree: TreeKind, item: Item): string | null {
+  return chats.find((chat) => chat.tree === tree && chat.itemId === item.id)?.agentId ?? null;
 }
 
 function questionFor(tree: TreeKind, item: Item): string {

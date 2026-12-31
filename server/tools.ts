@@ -116,7 +116,7 @@ export function agentTools(store: PlanStore): AgentToolDefinition[] {
             operation.type === "add" ? { ...operation, id: operation.id ?? randomId() } : operation,
         );
         identified.forEach(rejectUnexplained);
-        await store.changeAsAgent(agent.cwd, { id: agent.id, name: agent.title ?? "Agent" }, identified);
+        await store.changeAsAgent(agent.cwd, agent.title ?? "Agent", identified);
         const added = identified.flatMap((operation) =>
           operation.type === "add" ? [`${operation.id}: ${operation.text}`] : [],
         );

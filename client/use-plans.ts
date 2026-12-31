@@ -2,6 +2,7 @@ import { useComposers, useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  type Chat,
   changeRpc,
   markSeenRpc,
   type Operation,
@@ -21,6 +22,7 @@ interface Versioned {
   readonly version: string;
   readonly snapshot: Snapshot;
   readonly newPlanFolders: readonly string[];
+  readonly chats: readonly Chat[];
 }
 
 type Request = () => Promise<{ refusal?: string | null }>;
@@ -30,6 +32,8 @@ export interface Plans {
   readonly snapshot: Snapshot | undefined;
   /** Where the first item can create the plan, with the default first. Empty when a plan exists. */
   readonly newPlanFolders: readonly string[];
+  /** The chats of the items that are in the trees. */
+  readonly chats: readonly Chat[];
   /** Why the last read failed. The snapshot is then out of date. */
   readonly error: Error | null;
   readonly retry: () => void;
@@ -57,10 +61,10 @@ export function usePlans(workspaceId: string): Plans {
     queryKey,
     queryFn: async (): Promise<Versioned> => {
       const previous = queries.getQueryData<Versioned>(queryKey);
-      const { version, snapshot, newPlanFolders } = await read({ workspaceId, known: previous?.version }).catch((error) => {
+      const { version, snapshot, ...rest } = await read({ workspaceId, known: previous?.version }).catch((error) => {
         throw new Error(messageFor(error, NOT_READ));
       });
-      return { version, snapshot: snapshot ?? previous!.snapshot, newPlanFolders };
+      return { version, snapshot: snapshot ?? previous!.snapshot, ...rest };
     },
     refetchInterval: REFRESH_MS,
     // the host can be this machine, which needs no internet connection
@@ -98,6 +102,7 @@ export function usePlans(workspaceId: string): Plans {
   return {
     snapshot: plans.data?.snapshot,
     newPlanFolders: plans.data?.newPlanFolders ?? [],
+    chats: plans.data?.chats ?? [],
     error: plans.error,
     retry: () => void plans.refetch(),
     change: (operation) => void sendOrToast(() => change({ workspaceId, operation })),

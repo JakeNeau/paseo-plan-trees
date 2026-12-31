@@ -125,10 +125,10 @@ export const removalSchema = z.object({
   seen: z.boolean(),
 });
 
-/** The changes that one tool call of an agent applied together. */
+/** The last changes that an agent applied together, whichever agent it was. */
 export const batchSchema = z.object({
   id: z.string(),
-  agentId: z.string(),
+  author: z.string(),
   /** How many items it added, changed, or removed. */
   count: z.number(),
   canUndo: z.boolean(),
@@ -146,9 +146,7 @@ const snapshotSchema = z.object({
   how: treeSchema,
   changes: z.array(changeSchema),
   removals: z.array(removalSchema),
-  /** The latest batch of each agent. */
-  batches: z.array(batchSchema),
-  chats: z.array(chatSchema),
+  batch: batchSchema.nullable(),
   /** A problem that the user should know about, such as lost change records. */
   notice: z.string().nullable(),
 });
@@ -168,6 +166,8 @@ export const readRpc = defineRpc({
     snapshot: snapshotSchema.nullable(),
     /** Where the first item can create the plan, with the default first. Empty when a plan exists. */
     newPlanFolders: z.array(z.string()).readonly(),
+    /** The chats of the items that are in the trees. */
+    chats: z.array(chatSchema).readonly(),
   }),
 });
 

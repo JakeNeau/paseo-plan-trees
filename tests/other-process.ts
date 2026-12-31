@@ -9,7 +9,7 @@ import type { Operation } from "../shared/contract.ts";
  */
 const [, , mode, home, prefix] = process.argv;
 const root = join(home, "project");
-const agent = { id: `agent-${prefix}`, name: "Other" };
+const agent = "Other";
 
 const pausing: Disk = {
   ...NODE_DISK,

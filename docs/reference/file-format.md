@@ -12,7 +12,8 @@ plan-trees/
 │   └── plan.how/<id>/ticket.md       Ticket of a How step, with its mockups
 └── .local/                           Files of this copy only, which Git ignores
     ├── .gitignore
-    └── lock
+    ├── lock
+    └── history.json                  Marks and Undo records
 ```
 
 Every part is optional. A missing tree file is an empty tree.
@@ -123,9 +124,86 @@ The folders need no particular names or structure.
 records. It is not part of the plan, and a program can work without it.
 
 - The program that creates the folder must also create `.local/.gitignore` with the line `*`.
-- `lock` belongs to all programs. See [Change the plan](#change-the-plan).
-- Every other file belongs to one program. Its name starts with the name of the program
-  and a dot, such as `paseo.json`. Leave the files of other programs unchanged.
+- `lock` keeps two programs from changing the plan together. See
+  [Change the plan](#change-the-plan).
+- `history.json` holds the marks and Undo records of every program. Its
+  format does not depend on which program or agent made a change.
+- Other files whose name starts with `history.` belong to
+  [interrupted changes](#interrupted-changes).
+- Leave files with other names unchanged.
+
+### History
+
+A program that changes the plan should add a record to `history.json`, unless the user makes
+the change themselves. The program does not have to use AI. Without a record, the change
+works, but the user gets no mark and cannot undo it.
+
+```json
+{
+  "version": 1,
+  "records": [
+    {
+      "id": "c739a4",
+      "delta": {
+        "tree": "what",
+        "itemId": "d4e5f6",
+        "before": { "kind": "want", "text": "Diets", "answer": "", "note": "", "done": false, "what": null, "waits": [], "ticket": null },
+        "after": { "kind": "want", "text": "Each person has their own diet", "answer": "", "note": "", "done": false, "what": null, "waits": [], "ticket": null },
+        "from": null,
+        "to": "a1b2c3",
+        "movedByUser": false
+      },
+      "seen": false,
+      "author": "Planner",
+      "changedAt": "2026-01-01T12:00:00.000Z",
+      "reasons": ["The user has two eaters with different diets."],
+      "linkText": null,
+      "lostLink": null
+    }
+  ],
+  "removals": [],
+  "batch": null,
+  "displaced": []
+}
+```
+
+All five top-level fields and every field of an entry are required.
+
+| Field | Content |
+|---|---|
+| `records` | The open or last change of each item, at most one for each item. |
+| `removals` | Items that a program removed: `id`, `tree`, `items`, `place`, `links`, `records`, `reason`, `author`, `removedAt`, and `seen`. |
+| `batch` | The last changes that a program applied together: `id`, `author`, `count`, `deltas`, `records`, and `removalIds`. Null if there is none. |
+| `displaced` | Restored items whose earlier container is still removed: `tree`, `itemId`, `place`, and `to`. |
+
+A record has these fields:
+
+- `id` is a new random value after each further change of the item.
+- `delta` compares what the user last saw with what the last change left. `before` is null
+  for an added item. `after` is null for a removed item, which occurs only in a batch.
+- `from` is the earlier place of an item that moved, or null. `to` is the ID of the container
+  that holds the item now, or null at the top of the tree.
+- `movedByUser` is true after the user moves the item themselves.
+- `seen` is false until the user looks at the change. An unseen record is a mark.
+- `author` is a name for the user to read, such as a person, a script, or an agent. Programs
+  must not use it to treat changes differently.
+- `linkText` is the text of the What item that the step delivered before.
+- `lostLink` is the text of that item if someone removed it.
+
+These parts occur in several places:
+
+- **Content**, as in `before` and `after`, holds the fields of an item. `kind` is `want`,
+  `question`, `excluded`, or `step`.
+- **Ticket** is null, or an object with `body`, `mockups`, and `revision`. Each mockup has a
+  `name` and its `html`.
+- **Place**, as in `from` and `place`, has `path`, `parentText`, `preceding`, and `following`.
+  `path` lists the IDs of the containers, outermost first. `preceding` and `following` list
+  the IDs of the siblings above and below.
+- **Items** in a removal hold content with `id` and `parentId`. The removed item comes first.
+- **Links** in a removal name the steps that pointed to its items: `stepId`, `what`, and the
+  whole earlier `waits` list.
+- **Records** in a batch hold `tree`, `itemId`, and the `record` from before the batch, or
+  null.
 
 ## Change the plan
 
@@ -144,3 +222,34 @@ the change until the last write:
 - A program that finds no `.local/` can read without the lock.
 - A text editor does not take the lock. A program must therefore expect that a file changed
   since it read the file.
+
+### Interrupted changes
+
+A program that writes several files should first write a journal, so that another program can
+repair the plan after a crash. The journal is `.local/history.journal.<phase>.json`. If one
+exists while you hold the lock, the program that wrote it stopped. Repair the plan before you
+read or change it. If you cannot, stop, and leave all files unchanged.
+
+| Phase | Meaning | Repair |
+|---|---|---|
+| `staging` | No file of the plan has changed. | Delete the journal. |
+| `applying` | Some files can have the new content. | Undo each entry. |
+| `undoing` | Some files can be back at the earlier content. | Undo each entry. |
+| `settled` | The files agree. | Delete the journal. |
+
+The journal has an `id` and a list of `entries`. Each entry has the absolute `path` of a file,
+its `name`, `realBelow`, and its content `before` and `after` the change in Base64. Null means
+that the file did not exist. `realBelow` is null, or a folder below which no folder in the path
+can be a symbolic link.
+
+- First compare each file with its entry. If a file equals neither `before` nor `after`,
+  someone edited it. Stop, and leave all files unchanged. A partial repair could make the
+  files disagree.
+- To undo an entry, write `before` if the file equals `after`. Go through the entries from
+  last to first.
+- Then delete the files that end with `.tmp` and contain the `id`, and the journal.
+- Refuse the plan if Git tracks `.local/`. Someone else could then choose the paths in the
+  journal.
+
+A file named `history.kept-*` holds contents that a program saved for the user, such as a
+damaged history. Programs do not read it back.

@@ -7,7 +7,7 @@ import { type Disk, NODE_DISK } from "../server/files.ts";
 import { PlanStore } from "../server/store.ts";
 import type { Operation } from "../shared/contract.ts";
 
-const PLANNER = { id: "agent-1", name: "Planner" };
+const PLANNER = "Planner";
 const HOW = "# Release\n\n- [ ] Storage ^aaaaaa\n- [ ] List ^bbbbbb\n";
 const REMOVAL: Operation = { type: "remove", tree: "how", id: "aaaaaa", reason: "Not needed." };
 
@@ -98,11 +98,11 @@ for (const folder of LINKED_FOLDERS) {
     await mkdir(dirname(join(plans, folder)), { recursive: true });
     await rename(join(plans, folder), join(plans, "old")).catch(() => undefined);
     await symlink(outside, join(plans, folder));
-    const { removals, batches } = await store.snapshot(root);
+    const { removals, batch } = await store.snapshot(root);
     const refusal = new RegExp(`plan-trees/${folder} is a symbolic link`);
 
     await assert.rejects(store.undo(root, { type: "removal", id: removals[0].id }), refusal);
-    await assert.rejects(store.undo(root, { type: "batch", id: batches[0].id }), refusal);
+    await assert.rejects(store.undo(root, { type: "batch", id: batch!.id }), refusal);
 
     assert.deepEqual(await contentOf(outside), []);
     assert.equal((await store.snapshot(root)).removals.length, 1);
@@ -289,10 +289,10 @@ test("a ticket change that never reached its folder is undone when the folder be
   await mkdir(outside);
   await symlink(outside, join(plans, "tickets/plan.how/aaaaaa"));
 
-  const { notice, batches } = await storeOn(NODE_DISK).snapshot(root);
+  const { notice, batch } = await storeOn(NODE_DISK).snapshot(root);
 
   assert.match(notice!, /was undone/);
-  assert.deepEqual(batches, []);
+  assert.equal(batch, null);
 });
 
 // ------------

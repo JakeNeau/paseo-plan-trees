@@ -26,7 +26,7 @@ The plugin needs no API key. It uses the account that the provider already uses 
 
 ## Data
 
-The trees and tickets are Markdown files, and the mockups are HTML files, in a `plan-trees/` folder. The folder can be in the repository of your workspace, or in a repository that contains it. Version control can record them, and other programs can use them without Paseo. Marks, change records, recovery copies, and the links between items and chats stay in `plan-trees/.local/`, which Git ignores. A new checkout therefore starts without marks.
+The trees and tickets are Markdown files, and the mockups are HTML files, in a `plan-trees/` folder. The folder can be in the repository of your workspace, or in a repository that contains it. Version control can record them, and other programs can use them without Paseo. Marks, change records, and recovery copies stay in `plan-trees/.local/`, which Git ignores. Paseo stores the chats, and which item each one belongs to. A new checkout therefore starts without marks.
 
 The plugin itself sends plan text only in these cases:
 
