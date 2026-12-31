@@ -22,7 +22,6 @@ const pausing: Disk = {
 };
 
 const store = new PlanStore({
-  stateDirectory: join(home, "state"),
   home,
   ...(mode === "pause" ? { disk: pausing } : {}),
 });

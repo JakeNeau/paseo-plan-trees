@@ -87,7 +87,9 @@ To try a change, install the checkout by its absolute path. After each edit, run
 | `server/history.ts` | Records changes by agents, marks, removed items, and chats |
 | `server/reversal.ts` | Computes what Undo restores, or why it cannot |
 | `server/summary.ts` | Describes a change in sentences |
-| `server/store.ts` | Finds `plans/`, serializes writes, and keeps private state |
+| `server/places.ts` | Finds the plan of a workspace, and the folders that a new plan can go in |
+| `server/local-folder.ts` | Creates `plans/.local/`, and refuses one that Git tracks |
+| `server/store.ts` | Serializes reads and writes, and keeps private state |
 | `server/tools.ts` | Defines the agent tools and the instruction for agents |
 | `server/ai-search.ts` | Runs the AI search, and limits the agents that the plugin starts |
 | `server/chat.ts` | Starts, archives, and restores the item chats |
@@ -99,6 +101,7 @@ To try a change, install the checkout by its absolute path. After each edit, run
 | `client/use-app-in-front.ts` | Tells whether Paseo is on screen and has the focus |
 | `client/web.ts` | Holds all code that uses browser globals |
 | `client/drafts.ts` | Keeps text that the user has not saved |
+| `client/new-plan-place.tsx` | Lets the user choose the folder of a new plan |
 | `client/plan-notices.tsx` | Draws the messages about the whole plan |
 | `client/absence.ts` | Finds out why a ticket's item is not in the tree |
 | `client/error-text.ts` | Decides which error messages the user sees |
@@ -106,6 +109,8 @@ To try a change, install the checkout by its absolute path. After each edit, run
 | `client/settings-screen.tsx` | Draws the model setting |
 | Other files in `client/` | Draw or support the parts of these screens |
 | `tests/recovery.test.ts` | Tests interrupted changes, damaged files, and how long records stay |
+| `tests/places.test.ts` | Tests which plan a workspace uses, and where a new one can go |
+| `tests/local-folder.test.ts` | Tests that the local files stay out of Git and out of a new checkout |
 | `tests/other-process.ts` | Runs a second process for the lock tests |
 | Other files in `tests/` | Test the trees, tickets, store, AI features, map, marks, and client text |
 

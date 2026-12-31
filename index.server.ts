@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { aiRole, chatKeeper, contributeAi } from "./server/chat.ts";
 import { RejectedChange } from "./server/operations.ts";
@@ -11,11 +10,7 @@ import { changeRpc, markSeenRpc, readRpc, type Snapshot, undoRpc } from "./share
 type Paseo = Parameters<Parameters<PluginServerContext["handle"]>[1]>[1]["paseo"];
 
 export default function contribute(server: PluginServerContext) {
-  const paseoHome = process.env.PASEO_HOME ?? join(homedir(), ".paseo");
-  const store = new PlanStore({
-    stateDirectory: join(paseoHome, "plugin-data", "plan-trees"),
-    home: homedir(),
-  });
+  const store = new PlanStore({ home: homedir() });
   const tools = agentTools(store);
   const stopAi = contributeAi(server, { store, directoryOf });
   const keepChats = chatKeeper();
@@ -23,7 +18,7 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(readRpc, async ({ workspaceId, known }, { paseo }) => {
     const directory = await directoryOf(paseo, workspaceId);
-    const { snapshot, removedChats } = await store.read(directory);
+    const { snapshot, removedChats, newPlanFolders } = await store.read(directory);
     keepChats(paseo, directory, snapshot.chats, removedChats).catch((error) => {
       console.error("The plan chats could not follow their items", error);
     });
@@ -31,10 +26,10 @@ export default function contribute(server: PluginServerContext) {
     const version = versions.get(snapshot) ?? createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
     versions.set(snapshot, version);
     // Clients poll, and mockups are too large to send again when nothing changed.
-    return { version, snapshot: version === known ? null : snapshot };
+    return { version, snapshot: version === known ? null : snapshot, newPlanFolders };
   });
-  server.handle(changeRpc, async ({ workspaceId, operation }, { paseo }) => {
-    return outcomeOf(store.changeAsUser(await directoryOf(paseo, workspaceId), operation));
+  server.handle(changeRpc, async ({ workspaceId, operation, newPlanFolder }, { paseo }) => {
+    return outcomeOf(store.changeAsUser(await directoryOf(paseo, workspaceId), operation, newPlanFolder));
   });
   server.handle(markSeenRpc, async ({ workspaceId, changeIds, removalIds }, { paseo }) => {
     await store.markSeen(await directoryOf(paseo, workspaceId), { changeIds, removalIds });

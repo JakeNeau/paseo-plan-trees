@@ -163,12 +163,18 @@ export const readRpc = defineRpc({
   /** `known` is the version that the client already has. */
   input: z.object({ ...workspace, known: z.string().optional() }),
   /** The snapshot is null when the client's version is current. */
-  output: z.object({ version: z.string(), snapshot: snapshotSchema.nullable() }),
+  output: z.object({
+    version: z.string(),
+    snapshot: snapshotSchema.nullable(),
+    /** Where the first item can create the plan, with the default first. Empty when a plan exists. */
+    newPlanFolders: z.array(z.string()).readonly(),
+  }),
 });
 
 export const changeRpc = defineRpc({
   name: "plan.change",
-  input: z.object({ ...workspace, operation: operationSchema }),
+  /** `newPlanFolder` is one of the folders that the last read offered. */
+  input: z.object({ ...workspace, operation: operationSchema, newPlanFolder: z.string().optional() }),
   output: outcomeSchema,
 });
 

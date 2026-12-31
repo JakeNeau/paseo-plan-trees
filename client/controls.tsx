@@ -351,6 +351,49 @@ export function EmptyState({
   );
 }
 
+/** One option of a radio group. */
+export function OptionRow({
+  theme,
+  label,
+  chosen,
+  disabled = false,
+  divided,
+  onPress,
+}: {
+  theme: Theme;
+  label: string;
+  chosen: boolean;
+  disabled?: boolean;
+  divided: boolean;
+  onPress: () => void;
+}) {
+  const { colors } = theme;
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityLabel={label}
+      aria-checked={chosen}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: 36,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderTopWidth: divided ? 1 : 0,
+        borderTopColor: colors.border,
+        backgroundColor: pressed || chosen ? colors.surface2 : colors.surface0,
+        opacity: disabled ? 0.5 : 1,
+      })}
+    >
+      <Text style={{ flex: 1, color: colors.foreground, fontSize: fontSize(theme, "base") }}>{label}</Text>
+      {chosen ? <Icon name="Check" size={14} color={colors.accent} /> : null}
+    </Pressable>
+  );
+}
+
 /** Keeps the text until `onSave` succeeds. */
 export function TextEditor({
   theme,

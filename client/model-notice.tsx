@@ -3,9 +3,9 @@ import { usePaseo, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Text, View } from "react-native";
 import { accessNote, aiSettings, isLimitedProvider } from "../shared/settings.ts";
-import { Button, fontSize, type Theme } from "./controls.tsx";
+import { Button, fontSize, OptionRow, type Theme } from "./controls.tsx";
 import { messageFor } from "./error-text.ts";
 
 const { read: readSettingsRpc } = settingsRpc(aiSettings.id);
@@ -173,7 +173,7 @@ export function ModelPicker({ theme, onChosen }: { theme: Theme; onChosen?: () =
             }}
           >
             {models.filter(isShown).map((model, index) => (
-              <ModelRow
+              <OptionRow
                 key={model.id}
                 theme={theme}
                 label={model.label}
@@ -193,48 +193,6 @@ export function ModelPicker({ theme, onChosen }: { theme: Theme; onChosen?: () =
       ) : null}
       {saveError ? <Problem theme={theme}>{SAVE_FAILED}</Problem> : null}
     </View>
-  );
-}
-
-function ModelRow({
-  theme,
-  label,
-  chosen,
-  disabled,
-  divided,
-  onPress,
-}: {
-  theme: Theme;
-  label: string;
-  chosen: boolean;
-  disabled: boolean;
-  divided: boolean;
-  onPress: () => void;
-}) {
-  const { colors } = theme;
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityLabel={label}
-      aria-checked={chosen}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        minHeight: 36,
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderTopWidth: divided ? 1 : 0,
-        borderTopColor: colors.border,
-        backgroundColor: pressed || chosen ? colors.surface2 : colors.surface0,
-        opacity: disabled ? 0.5 : 1,
-      })}
-    >
-      <Text style={{ flex: 1, color: colors.foreground, fontSize: fontSize(theme, "base") }}>{label}</Text>
-      {chosen ? <Icon name="Check" size={14} color={colors.accent} /> : null}
-    </Pressable>
   );
 }
 

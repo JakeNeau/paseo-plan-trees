@@ -50,20 +50,27 @@
 
       mkSourceCheck =
         pkgs:
-        pkgs.runCommand "paseo-plan-trees-source" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
-          cp -R ${self} source
-          chmod u+w source
-          cd source
-          ln -s ${
-            pkgs.importNpmLock.buildNodeModules {
-              npmRoot = self;
-              inherit (pkgs) nodejs;
-            }
-          }/node_modules node_modules
-          npm run typecheck
-          npm test
-          touch "$out"
-        '';
+        pkgs.runCommand "paseo-plan-trees-source"
+          {
+            nativeBuildInputs = [
+              pkgs.git
+              pkgs.nodejs
+            ];
+          }
+          ''
+            cp -R ${self} source
+            chmod u+w source
+            cd source
+            ln -s ${
+              pkgs.importNpmLock.buildNodeModules {
+                npmRoot = self;
+                inherit (pkgs) nodejs;
+              }
+            }/node_modules node_modules
+            npm run typecheck
+            npm test
+            touch "$out"
+          '';
     in
     {
       packages = forAllSystems (pkgs: {

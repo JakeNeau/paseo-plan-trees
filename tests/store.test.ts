@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,10 +20,9 @@ async function projectWith(files: Record<string, string>) {
   const plans = join(root, "plans");
   await mkdir(plans, { recursive: true });
   await Promise.all(Object.entries(files).map(([file, content]) => writeFile(join(plans, file), content)));
-  const stateDirectory = join(home, "state");
-  const store = new PlanStore({ stateDirectory, home, now: () => NOON });
+  const store = new PlanStore({ home, now: () => NOON });
   const read = (file: string) => readFile(join(plans, file), "utf8");
-  return { root, plans, stateDirectory, store, read };
+  return { root, plans, store, read };
 }
 
 async function undoChange(store: PlanStore, root: string, itemId: string): Promise<void> {
@@ -118,7 +116,7 @@ test("a write that fails halfway puts back the file that was already written", a
 
   await assert.rejects(call);
   assert.equal(await read(WHAT), what);
-  assert.deepEqual((await readdir(plans)).toSorted(), [WHAT, "tickets"]);
+  assert.deepEqual((await readdir(plans)).toSorted(), [".local", WHAT, "tickets"]);
 });
 
 test("reporting a step done leaves no mark", async () => {
@@ -674,7 +672,7 @@ test("a change to one tree does not write the other", async () => {
 
   await store.changeAsUser(root, add("what", "aaaaaa", "Lunch"));
 
-  assert.deepEqual(await readdir(plans), [WHAT]);
+  assert.deepEqual((await readdir(plans)).toSorted(), [".local", WHAT]);
 });
 
 test("a linked item without a written ID gets it in the file, so the link survives rewording by hand", async () => {
@@ -684,28 +682,6 @@ test("a linked item without a written ID gets it in the file, so the link surviv
   await store.changeAsUser(root, { type: "update", tree: "how", id: "aaaaaa", changes: { what: id } });
 
   assert.equal(await read(WHAT), `# Meals\n\n- Lunch ^${id}\n`);
-});
-
-test("a checkout below the project uses the project's plans, also when they hold only ignored trees", async () => {
-  const { root, plans, store, read } = await projectWith({ "meals.what.md": "# Old\n\n- Lunch\n" });
-  const checkout = join(root, "repos", "app", "main");
-  await mkdir(checkout, { recursive: true });
-
-  await store.changeAsUser(checkout, add("what", "aaaaaa", "Dinner"));
-
-  assert.equal((await store.snapshot(checkout)).folder, plans);
-  assert.equal(await read(WHAT), "# What I want\n\n- Dinner ^aaaaaa\n");
-  assert.equal(await read("meals.what.md"), "# Old\n\n- Lunch\n");
-});
-
-test("the project's plan is used although a nearer folder holds ignored trees", async () => {
-  const { root, plans, store } = await projectWith({ [WHAT]: "# Meals\n" });
-  const checkout = join(root, "repos", "app");
-  await mkdir(join(checkout, "plans"), { recursive: true });
-  await writeFile(join(checkout, "plans", "old.what.md"), "# Old\n");
-
-  assert.equal((await store.snapshot(checkout)).folder, plans);
-  assert.equal(await store.hasPlans(checkout), true);
 });
 
 test("line separators in text and notes stay readable", async () => {
@@ -750,6 +726,7 @@ test("reading twice returns the same snapshot until a file changes, also a ticke
 
 test("changes apply in the order of the calls, also from folders at different depths", async () => {
   const { root, store, read } = await projectWith({ [WHAT]: "# Meals\n" });
+  await mkdir(join(root, ".git"));
   const deep = join(root, "a", "b", "c", "d", "e");
   await mkdir(deep, { recursive: true });
 
@@ -787,12 +764,11 @@ test("changes made at the same time all reach the file and the records", async (
 });
 
 test("a state file from before the change records loads as empty", async () => {
-  const { root, plans, stateDirectory, store } = await projectWith({ [WHAT]: "# Meals\n\n- Lunch ^aaaaaa\n" });
-  const name = createHash("sha256").update(plans).digest("hex").slice(0, 16);
+  const { root, plans, store } = await projectWith({ [WHAT]: "# Meals\n\n- Lunch ^aaaaaa\n" });
   const operation = { type: "remove", file: "meals.what.md", id: "aaaaaa" };
-  await mkdir(stateDirectory);
+  await mkdir(join(plans, ".local"));
   await writeFile(
-    join(stateDirectory, `${name}.json`),
+    join(plans, ".local", "state.json"),
     JSON.stringify({ suggestions: [{ id: "s1", operation, author: "Planner", createdAt: "" }], freeEditUntil: null }),
   );
 

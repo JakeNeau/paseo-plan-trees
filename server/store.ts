@@ -1,10 +1,8 @@
-import { createHash } from "node:crypto";
-import { mkdir, readdir } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { z } from "zod";
 import type { Chat, Operation, Snapshot, Tree, TreeKind, UndoTarget } from "../shared/contract.ts";
 import type { Ticket } from "../shared/ticket.ts";
-import { type Disk, FileCache, type FileContent, isMissing, NODE_DISK, NOT_A_FILE, randomId } from "./files.ts";
+import { type Disk, FileCache, type FileContent, NODE_DISK, NOT_A_FILE, randomId } from "./files.ts";
 import {
   batchesOf,
   changedByAgent,
@@ -20,17 +18,17 @@ import {
   undone,
   withoutOldEntries,
 } from "./history.ts";
+import { localFolder, prepareLocalFolder } from "./local-folder.ts";
 import { LockTimeout, withLock } from "./lock.ts";
 import { type Document, emptyTree, parseTree, renderReadableTree, treeFile, UnreadableTree } from "./markdown.ts";
 import { dismissNotices, isNoticeFile, keptStatePath, noticeOf, removeOldCopies } from "./notices.ts";
 import { RejectedChange } from "./operations.ts";
+import { folderNames, hasPlan, locatePlan, type PlanPlace } from "./places.ts";
 import { openQuestions, stepStatuses } from "./status.ts";
 import { readTicket, ticketChanges, ticketFile, ticketFolderIds } from "./tickets.ts";
 import { type FileChange, isLeftover, OutdatedRead, Transaction, transactionPaths } from "./transaction.ts";
 
-const PLANS = "plans";
 const TREES: readonly TreeKind[] = ["what", "how"];
-const TREE_FILE = /^[a-z0-9][a-z0-9-]*\.(what|how)\.md$/;
 
 const NEWLINE = 0x0a;
 
@@ -50,7 +48,7 @@ interface Loaded extends Project {
   readonly files: ReadonlyMap<string, FileContent | null>;
   /** Why each unreadable tree cannot be read. */
   readonly problems: ReadonlyMap<TreeKind, string>;
-  /** The kept copies in the state folder, and the markers of those that the user has seen. */
+  /** The kept copies in the local folder, and the markers of those that the user has seen. */
   readonly noticeFiles: readonly string[];
   readonly notice: string | null;
 }
@@ -71,9 +69,7 @@ interface FolderMemory {
 }
 
 export interface PlanStoreOptions {
-  /** Holds change records and chats, which are not part of the project. */
-  readonly stateDirectory: string;
-  /** The search for an existing `plans` folder stops here. */
+  /** The search for a plan never reaches this folder. */
   readonly home: string;
   readonly now?: () => Date;
   readonly disk?: Disk;
@@ -94,7 +90,7 @@ export class PlanStore {
   }
 
   async hasPlans(directory: string): Promise<boolean> {
-    return hasPlanTree(await treeFiles(await this.#plansFolder(directory)));
+    return hasPlan((await locatePlan(directory, this.#options.home)).folder);
   }
 
   async snapshot(directory: string): Promise<Snapshot> {
@@ -103,13 +99,13 @@ export class PlanStore {
 
   /**
    * For the panel, because the user counts as having seen the notice afterwards. Returns the same
-   * objects until the plan changes. The caller must not change them.
+   * snapshot until the plan changes. The caller must not change it.
    */
-  async read(directory: string): Promise<Reading> {
-    return this.#inTurn(directory, async (folder) => {
+  async read(directory: string): Promise<Reading & Pick<PlanPlace, "newPlanFolders">> {
+    return this.#inTurn(directory, async (folder, { newPlanFolders }) => {
       const loaded = await this.#current(folder);
       this.#memoryOf(folder).shownNoticeFiles = loaded.noticeFiles;
-      return this.#readingOf(loaded);
+      return { ...this.#readingOf(loaded), newPlanFolders };
     });
   }
 
@@ -120,9 +116,11 @@ export class PlanStore {
     return item.ticket;
   }
 
-  async changeAsUser(directory: string, operation: Operation): Promise<void> {
+  /** `newPlanFolder` is one of the `newPlanFolders` of a reading. It has no effect when a plan exists. */
+  async changeAsUser(directory: string, operation: Operation, newPlanFolder?: string): Promise<void> {
     await this.#change(directory, (project) => changedByUser(project, operation, this.#occasion()), {
       dismissesNotices: true,
+      newPlanFolder,
     });
   }
 
@@ -163,9 +161,9 @@ export class PlanStore {
   async #change(
     directory: string,
     change: (project: Project) => Project,
-    { dismissesNotices = false } = {},
+    { dismissesNotices = false, newPlanFolder }: { dismissesNotices?: boolean; newPlanFolder?: string } = {},
   ): Promise<void> {
-    await this.#inTurn(directory, async (folder) => {
+    const work = async (folder: string) => {
       for (let attempt = 1; ; attempt++) {
         try {
           await this.#locked(folder, async () => {
@@ -178,17 +176,19 @@ export class PlanStore {
           if (!(error instanceof OutdatedRead) || attempt === MAX_ATTEMPTS) throw error;
         }
       }
-    });
+    };
+    await this.#inTurn(directory, work, newPlanFolder);
   }
 
   /** The change is complete by now, so a failure here must not look like a failed change. */
   async #tidyNotices(folder: string, { dismissesNotices }: { readonly dismissesNotices: boolean }): Promise<void> {
-    const { disk, stateDirectory, now } = this.#options;
+    const { disk, now } = this.#options;
+    const local = localFolder(folder);
     const files = (await this.#stateFiles(folder)).filter(isNoticeFile);
     const shown = this.#memoryOf(folder).shownNoticeFiles;
     try {
-      if (dismissesNotices) await dismissNotices(disk, stateDirectory, files.filter((name) => shown.includes(name)), now());
-      await removeOldCopies(disk, stateDirectory, files, now());
+      if (dismissesNotices) await dismissNotices(disk, local, files.filter((name) => shown.includes(name)), now());
+      await removeOldCopies(disk, local, files, now());
     } catch (error) {
       console.error("The old copies of a plan could not be cleaned up yet", error);
     }
@@ -196,10 +196,9 @@ export class PlanStore {
 
   /** Keeps other Paseo processes from changing or repairing the plan during the work. */
   async #locked<Result>(folder: string, work: () => Promise<Result>): Promise<Result> {
-    const { stateDirectory, lockTimeoutMs } = this.#options;
-    await mkdir(stateDirectory, { recursive: true });
+    await prepareLocalFolder(folder);
     try {
-      return await withLock(`${this.#statePrefix(folder)}.lock`, lockTimeoutMs, work);
+      return await withLock(`${statePrefix(folder)}.lock`, this.#options.lockTimeoutMs, work);
     } catch (error) {
       if (!(error instanceof LockTimeout)) throw error;
       throw new RejectedChange("Another Paseo process is still changing this plan. Try again later.");
@@ -210,13 +209,21 @@ export class PlanStore {
    * Runs the work on one folder in the order of the calls. A read during a change could combine an
    * old tree with a new one, and two changes at once would lose the first one's result.
    */
-  async #inTurn<Result>(directory: string, work: (folder: string) => Promise<Result>): Promise<Result> {
+  async #inTurn<Result>(
+    directory: string,
+    work: (folder: string, place: PlanPlace) => Promise<Result>,
+    newPlanFolder?: string,
+  ): Promise<Result> {
     // Finding the folder takes a varying time, so it also happens in the order of the calls.
     const placed = this.#placed.then(async () => {
-      const folder = await this.#plansFolder(directory);
-      const result = (this.#queues.get(folder) ?? Promise.resolve()).then(() => work(folder));
+      const place = await locatePlan(directory, this.#options.home);
+      const chosen = chosenFolder(place, newPlanFolder);
+      const folder = chosen ?? place.folder;
+      const result = (this.#queues.get(folder) ?? Promise.resolve()).then(() => work(folder, place));
       this.#queues.set(folder, result.catch(() => undefined));
-      // The next call waits for the folder only, so projects do not hold each other up.
+      // Until the chosen folder holds the plan, the next call would find the default folder.
+      if (chosen !== null) await result.catch(() => undefined);
+      // Otherwise the next call waits for the folder only, so projects do not hold each other up.
       return { result };
     });
     this.#placed = placed.catch(() => undefined);
@@ -237,7 +244,7 @@ export class PlanStore {
     ]);
     const transaction = this.#transaction(before.folder);
     const isHistoryChanged = history !== before.history;
-    const state = { path: this.#statePath(before.folder), content: stateOf(history) };
+    const state = { path: statePath(before.folder), content: stateOf(history) };
     // One file alone is never half changed, so the frequent marks need no journal.
     if (changes.length === 0 && isHistoryChanged) return transaction.write(state.path, state.content);
     await transaction.commit(isHistoryChanged ? [...changes, state] : changes, before.files);
@@ -248,10 +255,12 @@ export class PlanStore {
     const known = this.#memoryOf(folder).loaded;
     const stateFiles = await this.#stateFiles(folder);
     if (known && !stateFiles.some(isLeftover) && (await this.#isCurrent(known, stateFiles))) return known;
+    // Nothing changed the plan here yet. Looking at it must not create files, or even an empty plan.
+    if (stateFiles.length === 0) return this.#load(folder);
     return this.#locked(folder, () => this.#load(folder));
   }
 
-  /** The caller must hold the lock. */
+  /** The caller must hold the lock, unless the plan has no local files. */
   async #load(folder: string): Promise<Loaded> {
     const memory = this.#memoryOf(folder);
     await this.#repair(folder);
@@ -275,7 +284,7 @@ export class PlanStore {
     }
     const history = await this.#history(folder, read);
     const noticeFiles = (await this.#stateFiles(folder)).filter(isNoticeFile);
-    const notice = await noticeOf(this.#options.stateDirectory, noticeFiles);
+    const notice = await noticeOf(localFolder(folder), noticeFiles);
     memory.cache.keepOnly(files);
     memory.loaded = { folder, documents, problems, history, files, noticeFiles, notice };
     return memory.loaded;
@@ -313,7 +322,7 @@ export class PlanStore {
     try {
       await this.#transaction(folder).recover();
       for (const name of (await this.#stateFiles(folder)).filter(isLeftover)) {
-        await this.#options.disk.remove(join(this.#options.stateDirectory, name));
+        await this.#options.disk.remove(join(localFolder(folder), name));
       }
     } catch (error) {
       throw new Error("An interrupted change of the plan could not be undone yet. The next read tries again.", {
@@ -323,11 +332,11 @@ export class PlanStore {
   }
 
   async #history(folder: string, read: (path: string) => Promise<FileContent | null>): Promise<History> {
-    const path = this.#statePath(folder);
+    const path = statePath(folder);
     const source = await read(path);
     const history = source === null ? EMPTY_HISTORY : parseState(source.text);
     if (history !== null) return history;
-    await this.#options.disk.rename(path, keptStatePath(this.#statePrefix(folder), randomId()));
+    await this.#options.disk.rename(path, keptStatePath(statePrefix(folder), randomId()));
     await read(path);
     return EMPTY_HISTORY;
   }
@@ -349,34 +358,28 @@ export class PlanStore {
   }
 
   #transaction(folder: string): Transaction {
-    return new Transaction(this.#options.disk, transactionPaths(this.#statePrefix(folder)));
-  }
-
-  async #plansFolder(directory: string): Promise<string> {
-    let ignoredOnly: string | null = null;
-    for (let folder = directory; folder !== this.#options.home; folder = dirname(folder)) {
-      const plans = join(folder, PLANS);
-      const files = await treeFiles(plans);
-      if (hasPlanTree(files)) return plans;
-      if (files.size > 0) ignoredOnly ??= plans;
-      if (dirname(folder) === folder) break;
-    }
-    return ignoredOnly ?? join(directory, PLANS);
-  }
-
-  #statePath(folder: string): string {
-    return `${this.#statePrefix(folder)}.json`;
-  }
-
-  /** The names of all files that the store keeps for one plan start with this path and a dot. */
-  #statePrefix(folder: string): string {
-    return join(this.#options.stateDirectory, createHash("sha256").update(folder).digest("hex").slice(0, 16));
+    return new Transaction(this.#options.disk, transactionPaths(statePrefix(folder)));
   }
 
   async #stateFiles(folder: string): Promise<string[]> {
-    const prefix = `${basename(this.#statePrefix(folder))}.`;
-    return [...(await folderNames(this.#options.stateDirectory))].filter((name) => name.startsWith(prefix)).toSorted();
+    return [...(await folderNames(localFolder(folder)))].toSorted();
   }
+}
+
+function statePath(folder: string): string {
+  return `${statePrefix(folder)}.json`;
+}
+
+/** The names of all files that the store keeps for a plan start with this path and a dot. */
+function statePrefix(folder: string): string {
+  return join(localFolder(folder), "state");
+}
+
+/** Null when the default applies. */
+function chosenFolder({ newPlanFolders }: PlanPlace, choice: string | undefined): string | null {
+  if (choice === undefined || newPlanFolders.length === 0) return null;
+  if (newPlanFolders.includes(choice)) return choice;
+  throw new RejectedChange("A new plan cannot go in this folder any more. Choose the folder again.");
 }
 
 /** Null when the file is damaged, or comes from a newer version of the plugin. */
@@ -464,23 +467,4 @@ function toTree(kind: TreeKind, { documents, problems }: Loaded): Tree {
 
 function hasItem({ documents }: Project, { tree, itemId }: Chat): boolean {
   return documents.get(tree)?.items.some((item) => item.id === itemId) ?? false;
-}
-
-function hasPlanTree(files: ReadonlySet<string>): boolean {
-  return TREES.some((tree) => files.has(treeFile(tree)));
-}
-
-/** Includes the trees with other names, which the plugin ignores. */
-async function treeFiles(folder: string): Promise<Set<string>> {
-  return new Set([...(await folderNames(folder))].filter((name) => TREE_FILE.test(name)));
-}
-
-/** Empty for a missing folder. */
-async function folderNames(folder: string): Promise<Set<string>> {
-  try {
-    return new Set(await readdir(folder));
-  } catch (error) {
-    if (isMissing(error)) return new Set();
-    throw error;
-  }
 }

@@ -117,14 +117,27 @@ Trees are Markdown files in `plans/`, so version control can record their histor
   brings it back without a ticket.
 - `plans/` itself can be a symbolic link.
 
-The plugin looks for `plans/` in the workspace folder and then in each folder above
-it, and stops at the home directory. It uses the first of these that exists:
+### Where the plugin looks
+
+The plugin looks for `plans/` in the workspace folder and then in each folder above it.
+The search ends at the first folder whose parent is not inside a Git repository. A
+repository inside another repository can therefore use the plan of the outer one, at any
+depth. The folders need no particular names or structure.
+
+- Outside a Git repository, the plugin looks only in the workspace folder.
+- The search never reaches the home directory or a folder above it.
+- The search follows the folders on disk. A worktree outside the folder of its main
+  checkout does not find a plan that exists only there.
+
+The plugin uses the first of these that exists:
 
 1. The nearest `plans/` that contains `plan.what.md` or `plan.how.md`.
 2. The nearest `plans/` that contains only tree files with other names.
-3. A new `plans/` in the workspace folder, which the plugin creates with the first item.
+3. A new `plans/`, which the plugin creates with the first item.
 
-A checkout under `repos/` therefore uses the plans of its project root.
+A new `plans/` can go in the workspace folder, or at the top of any repository that
+contains it. The panel offers these folders when there are several. The default is the
+outermost repository. An agent that adds the first item always uses the default.
 
 ### Handwritten lines
 
@@ -158,11 +171,9 @@ Only one Paseo process at a time changes a plan. Another process waits up to 10 
 then stops with the message "Another Paseo process is still changing this plan. Try again
 later."
 
-- The lock is a file named `<hash>.lock` in the state folder,
-  `$PASEO_HOME/plugin-data/plan-trees/`. Do not delete it, because two processes could then
-  change the plan at the same time. The file does not block the plan after its process ends.
-- Two Paseo processes with different `PASEO_HOME` folders do not share a lock. Do not change
-  the same plan from both at the same time.
+The lock is the file `plans/.local/state.lock`. Do not delete it while Paseo runs, because
+two processes could then change the plan at the same time. The file does not block the plan
+after its process ends.
 
 ### Interrupted changes
 
@@ -177,13 +188,13 @@ The plugin never overwrites an edit that someone made in the meantime:
   **Removed from here**.
 - Otherwise, the plugin undoes the rest of the change.
 
-After a repair around an edit, the panel shows a notice. It names a file in the state folder
+After a repair around an edit, the panel shows a notice. It names a file in `plans/.local/`
 that holds the earlier content of every file in the change:
 
-- `<hash>.kept-completed-<id>.md` after the plugin completed the change.
-- `<hash>.kept-undone-<id>.md` after the plugin undid the change.
+- `state.kept-completed-<id>.md` after the plugin completed the change.
+- `state.kept-undone-<id>.md` after the plugin undid the change.
 
-If the recovery file is damaged, the plugin keeps it as `<hash>.kept-journal-<id>.json`. The
+If the recovery file is damaged, the plugin keeps it as `state.kept-journal-<id>.json`. The
 panel then asks the user to check both trees.
 
 A notice goes away when a panel has loaded it and the user then changes the plan or uses
@@ -256,19 +267,24 @@ changed, and the reason.
   returns to the nearest container that remains.
 - The panel cannot restore an item that the user deleted. Use version control.
 
-Marks and change records are not part of the plan. They stay in
-`$PASEO_HOME/plugin-data/plan-trees/`, outside the repository. The default Paseo home is
-`~/.paseo`. The records contain the earlier text, tickets, and mockups.
+Marks and change records are not part of the plan. They stay in `plans/.local/`, with the
+links between items and chats. The records contain the earlier text, tickets, and mockups.
+
+- The folder contains its own `.gitignore`, so Git ignores it without a change to yours.
+- Only a change through the plugin in this copy of the plan creates a mark. A new checkout
+  has no marks, and a change that arrives through Git creates none.
+- `git clean -fdx` deletes the folder, and so does deleting the worktree that holds the plan.
+- The plugin creates the folder with the first change. Looking at a plan creates nothing.
+- The plugin refuses to open a plan when Git tracks this folder. After an interruption, the
+  plugin writes to the paths that the folder names, so they must come from this computer.
 
 - The plugin always keeps a change or a removal that the user has not looked at.
 - It keeps the others for 30 days, and always keeps the latest 200 changes and the latest
   200 removals. After that, the user cannot undo or restore them.
-- If the history file is damaged, the plugin keeps it as `<hash>.kept-state-<id>.json` and
+- If the history file is damaged, the plugin keeps it as `state.kept-state-<id>.json` and
   starts a new one. All marks, Undo and Restore records, and links between items and chats
   are lost. The trees and tickets stay. The panel shows a notice, which goes away like the
   notices of [interrupted changes](#interrupted-changes).
-
-The plugin discards suggestions that a version with an approval step left in this folder.
 
 ## Panel
 

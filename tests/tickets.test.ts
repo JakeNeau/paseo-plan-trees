@@ -17,7 +17,7 @@ async function release(tree = TREE) {
   const plans = join(home, "project", "plans");
   await mkdir(plans, { recursive: true });
   await writeFile(join(plans, "plan.how.md"), tree);
-  const store = new PlanStore({ stateDirectory: join(home, "state"), home });
+  const store = new PlanStore({ home });
   return { home, root: join(home, "project"), plans, store, folder: join(plans, "tickets/plan.how/aaaaaa") };
 }
 

@@ -45,7 +45,7 @@ async function mealProject() {
   await writeFile(join(plans, "plan.how.md"), HOW);
   const clock = { now: new Date("2026-01-01T12:00:00Z") };
   const storeOn = (disk: Disk, lockTimeoutMs?: number) =>
-    new PlanStore({ stateDirectory: join(home, "state"), home, disk, now: () => clock.now, lockTimeoutMs });
+    new PlanStore({ home, disk, now: () => clock.now, lockTimeoutMs });
   await storeOn(NODE_DISK).changeAsUser(root, {
     type: "update",
     tree: "what",
@@ -105,7 +105,7 @@ class FailingDisk implements Disk {
 async function contentOf(store: PlanStore, root: string, plans: string): Promise<string> {
   const { changes, removals, batches } = await store.snapshot(root);
   const entries = await readdir(plans, { recursive: true, withFileTypes: true });
-  const paths = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)).toSorted();
+  const paths = entries.filter((entry) => entry.isFile() && !entry.parentPath.endsWith(".local")).map((entry) => join(entry.parentPath, entry.name)).toSorted();
   const files = await Promise.all(paths.map(async (path) => [path.slice(plans.length), await readFile(path, "utf8")]));
   const marks = [changes.map(({ itemId, summary }) => [itemId, summary]), removals.map(({ text }) => text), batches.length];
   return JSON.stringify([files, marks], null, 1);
@@ -149,7 +149,7 @@ async function stopAtEveryStep({ prepare, change }: Scenario, stays: boolean): P
 
     const next = stays ? storeOn(NODE_DISK) : stopped;
     const after = await contentOf(next, root, plans);
-    const state = await readdir(join(root, "..", "state"));
+    const state = await readdir(join(root, "plans", ".local"));
 
     assert.deepEqual(state.filter((name) => /\.tmp$|journal\./.test(name)), [], `leftovers of step ${step}`);
     if (failure !== null) assert.equal(after, before, `stopped at step ${step}`);
@@ -235,8 +235,8 @@ test("a damaged state file is kept, and the notice stays until the user saw it a
   const { home, root, storeOn } = await mealProject();
   const store = storeOn(NODE_DISK);
   await store.changeAsAgent(root, PLANNER, [REMOVAL]);
-  const state = join(home, "state");
-  const name = (await readdir(state)).find((file) => /^[0-9a-f]+\.json$/.test(file))!;
+  const state = join(home, "project", "plans", ".local");
+  const name = (await readdir(state)).find((file) => file === "state.json")!;
   await writeFile(join(state, name), '{"version":2,"rec');
 
   const { notice, removals } = (await store.read(root)).snapshot;
@@ -254,8 +254,8 @@ test("a damaged journal is kept with a notice", async () => {
   const { home, root, storeOn } = await mealProject();
   const store = storeOn(NODE_DISK);
   await store.changeAsAgent(root, PLANNER, [REMOVAL]);
-  const state = join(home, "state");
-  const name = (await readdir(state)).find((file) => /^[0-9a-f]+\.json$/.test(file))!;
+  const state = join(home, "project", "plans", ".local");
+  const name = (await readdir(state)).find((file) => file === "state.json")!;
   await writeFile(join(state, name.replace(".json", ".journal.applying.json")), "{");
 
   const { notice, removals } = await store.snapshot(root);
@@ -461,8 +461,8 @@ test("the notice goes away only after the user could see it, and the kept file 3
 test("two problems at the same time both show a notice", async (context) => {
   context.mock.method(console, "error", () => undefined);
   const { home, root, storeOn } = await editedAfterCrash("before");
-  const state = join(home, "state");
-  const name = (await readdir(state)).find((file) => /^[0-9a-f]+\.json$/.test(file));
+  const state = join(home, "project", "plans", ".local");
+  const name = (await readdir(state)).find((file) => file === "state.json");
   await writeFile(join(state, name ?? "missing"), "{");
 
   const { notice } = await storeOn(NODE_DISK).snapshot(root);
@@ -618,12 +618,9 @@ test("the changes of several processes at once all arrive", async (context) => {
 
 test("temporary files of a dead process go away, and those of a live one stay", async (context) => {
   const { home, root, storeOn } = await mealProject();
-  const state = join(home, "state");
-  const name = (await readdir(state)).find((file) => file.endsWith(".lock"))!.replace(".lock", "");
-  const leftovers = [`${name}.json.abc123.tmp`, `${name}.journal.staging.json.abc123.tmp`];
+  const state = join(home, "project", "plans", ".local");
+  const leftovers = ["state.json.abc123.tmp", "state.journal.staging.json.abc123.tmp"];
   await Promise.all(leftovers.map((file) => writeFile(join(state, file), "{")));
-  const foreign = "0123456789abcdef.json.abc123.tmp";
-  await writeFile(join(state, foreign), "{");
   const other = startOther(context, "pause", home, "x");
   await once(other, "message");
   await writeFile(join(state, leftovers[0]), "live");
@@ -634,7 +631,7 @@ test("temporary files of a dead process go away, and those of a live one stay", 
 
   await storeOn(NODE_DISK).snapshot(root);
 
-  assert.deepEqual((await readdir(state)).filter((file) => file.endsWith(".tmp")), [foreign]);
+  assert.deepEqual((await readdir(state)).filter((file) => file.endsWith(".tmp")), []);
 });
 
 // ------------

@@ -25,7 +25,7 @@ async function project() {
   const plans = join(root, "plans");
   await mkdir(plans, { recursive: true });
   await writeFile(join(plans, "plan.how.md"), HOW);
-  const storeOn = (disk: Disk) => new PlanStore({ stateDirectory: join(home, "state"), home, disk });
+  const storeOn = (disk: Disk) => new PlanStore({ home, disk });
   const store = storeOn(NODE_DISK);
   const ticket = { body: "Inside\n\n![View](view.html)", mockups: [{ name: "view.html", html: "<p>in</p>" }] };
   await store.changeAsUser(root, { type: "update", tree: "how", id: "aaaaaa", changes: { ticket } });
@@ -229,10 +229,10 @@ for (const [name, operation] of Object.entries(INTERRUPTED)) {
         const place = `stopped at step ${step}`;
         assert.deepEqual(await contentOf(outside), before, place);
         assert.equal(how.items.length + removals.length, 2, place);
-        const state = await readdir(join(home, "state"));
+        const state = await readdir(join(home, "project", "plans", ".local"));
         assert.deepEqual(state.filter((file) => /\.tmp$|journal\./.test(file)), [], place);
         const copies = await Promise.all(
-          state.filter((file) => file.includes(".kept-")).map((file) => readFile(join(home, "state", file), "utf8")),
+          state.filter((file) => file.includes(".kept-")).map((file) => readFile(join(home, "project", "plans", ".local", file), "utf8")),
         );
         assert.equal(copies.length === 0, notice === null, place);
         // A complete change keeps the earlier ticket for Undo.

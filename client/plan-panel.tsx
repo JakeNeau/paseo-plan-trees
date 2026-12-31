@@ -26,6 +26,7 @@ import { ItemEditor, linkingSteps, NewItemEditor } from "./item-editor.tsx";
 import { ItemList } from "./item-list.tsx";
 import type { MapBlock } from "./map-layout.ts";
 import { marksOf, nextUnseen, type PerTree, type Place, unseenIds } from "./marks.ts";
+import { NewPlanPlace } from "./new-plan-place.tsx";
 import { MapLegend, PlanMap } from "./plan-map.tsx";
 import { PlanNotices } from "./plan-notices.tsx";
 import { type TreeView, usePlanView } from "./plan-view.ts";
@@ -96,6 +97,9 @@ function Plan({
   const [revealed, setRevealed] = useState<RevealTarget | null>(null);
   /** False for a selection that the tab restored, so opening the panel leaves every mark. */
   const [hasSelected, setHasSelected] = useState(false);
+  const [chosenFolder, setChosenFolder] = useState<string | null>(null);
+  const { newPlanFolders } = plans;
+  const newPlanFolder = newPlanFolders.find((folder) => folder === chosenFolder) ?? newPlanFolders[0];
   const drafts = useDrafts();
   const { setModified } = tab;
   const hasDrafts = drafts.all.length > 0;
@@ -311,7 +315,7 @@ function Plan({
       tree={tree}
       itemId={null}
       task={{ type: "add", parentId: null }}
-      save={plans.save}
+      save={(operation) => plans.save(operation, newPlanFolder)}
       onClose={() => setEditing(null)}
     />
   );
@@ -415,6 +419,14 @@ function Plan({
             editor={isSelected(editing) ? newItem : null}
             onAdd={() => setEditing(place)}
           />
+          {newPlanFolders.length > 1 ? (
+            <NewPlanPlace
+              theme={theme}
+              folders={newPlanFolders}
+              chosen={newPlanFolder}
+              onChoose={setChosenFolder}
+            />
+          ) : null}
         </Card>
       </View>
     ) : wide ? (

@@ -14,6 +14,15 @@ If you used a version with several trees, first
 To keep a chat beside the plan, open the Explorer with `Ctrl+E`. Then choose
 **Plan** from its **+** menu.
 
+## Choose where a new plan goes
+
+When your repository is inside another repository, the plan can go in either one. The
+outer one suits a plan that you do not want to commit with the code. If the panel shows
+**Where to keep the plan**, choose a folder before you add the first item.
+
+An agent that adds the first item uses the outermost repository. To choose another
+folder, add the first item yourself. To move a plan later, move its `plans/` folder.
+
 ## Work out what you want
 
 1. Choose **What I want** at the top of the panel.
@@ -140,8 +149,8 @@ beside it.
 ## Edit the files
 
 The What tree is `plans/plan.what.md`, and the How tree is `plans/plan.how.md`.
-Commit the `plans/` folder with the project. A checkout under `repos/` uses the
-`plans/` folder of its project root.
+Commit the `plans/` folder to the repository that contains it. The plugin does not
+commit it for you. Git ignores `plans/.local/`, which holds your marks and Undo records.
 
 Keep each `^id` when you edit a file by hand, because links and tickets use it. The
 panel names the problem when it cannot read a file, and leaves that file unchanged.

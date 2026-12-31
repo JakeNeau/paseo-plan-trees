@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Disk } from "./files.ts";
 
 /**
- * Problems that the user must know about. Each one is a kept copy in the state folder, so a notice
+ * Problems that the user must know about. Each one is a kept copy in the local folder, so a notice
  * exists exactly as long as the file it points to, and also survives a damaged state file.
  */
 const KEPT_COPY = /\.kept-(completed|undone|journal|state)-[0-9a-f]+\.(?:md|json)$/;
@@ -23,34 +23,34 @@ export function keptStatePath(prefix: string, id: string): string {
 }
 
 /** Null when the user has seen everything. */
-export async function noticeOf(stateDirectory: string, files: readonly string[]): Promise<string | null> {
-  const notices = await Promise.all(unseen(files).map((name) => sentencesOf(join(stateDirectory, name))));
+export async function noticeOf(localFolder: string, files: readonly string[]): Promise<string | null> {
+  const notices = await Promise.all(unseen(files).map((name) => sentencesOf(join(localFolder, name))));
   return notices.length === 0 ? null : notices.join("\n");
 }
 
 export async function dismissNotices(
   disk: Disk,
-  stateDirectory: string,
+  localFolder: string,
   files: readonly string[],
   now: Date,
 ): Promise<void> {
   for (const name of unseen(files)) {
-    await disk.write(join(stateDirectory, `${name}.seen-${now.getTime()}`), Buffer.alloc(0));
+    await disk.write(join(localFolder, `${name}.seen-${now.getTime()}`), Buffer.alloc(0));
   }
 }
 
 /** Removes the copies that the user has known about for long enough. */
 export async function removeOldCopies(
   disk: Disk,
-  stateDirectory: string,
+  localFolder: string,
   files: readonly string[],
   now: Date,
 ): Promise<void> {
   for (const { marker, copy, seenAt } of markersOf(files)) {
     if (now.getTime() - seenAt < KEPT_DAYS * DAY_MS) continue;
     // Without its marker, the copy would show its notice again.
-    if (files.includes(copy)) await disk.remove(join(stateDirectory, copy));
-    await disk.remove(join(stateDirectory, marker));
+    if (files.includes(copy)) await disk.remove(join(localFolder, copy));
+    await disk.remove(join(localFolder, marker));
   }
 }
 

@@ -26,7 +26,7 @@ The plugin needs no API key. It uses the account that the provider already uses 
 
 ## Data
 
-The trees and tickets are Markdown files, and the mockups are HTML files, in the `plans/` folder of your project. Version control can record them. Marks, change records, recovery copies, and the links between items and chats stay in the Paseo home folder on the daemon machine.
+The trees and tickets are Markdown files, and the mockups are HTML files, in a `plans/` folder. The folder can be in the repository of your workspace, or in a repository that contains it. Version control can record them. Marks, change records, recovery copies, and the links between items and chats stay in `plans/.local/`, which Git ignores. A new checkout therefore starts without marks.
 
 The plugin itself sends plan text only in these cases:
 

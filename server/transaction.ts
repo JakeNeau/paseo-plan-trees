@@ -63,7 +63,7 @@ export function transactionPaths(prefix: string): TransactionPaths {
   };
 }
 
-/** Whether a file in the state folder is left from a change that stopped, once no process holds the lock. */
+/** Whether a file in the local folder is left from a change that stopped, once no process holds the lock. */
 export function isLeftover(name: string): boolean {
   return /\.journal\.(staging|applying|undoing|settled)\.json$|\.tmp$/.test(name);
 }

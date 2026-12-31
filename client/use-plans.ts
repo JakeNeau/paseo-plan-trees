@@ -20,6 +20,7 @@ const NOT_SAVED = "The change could not be saved. Try again.";
 interface Versioned {
   readonly version: string;
   readonly snapshot: Snapshot;
+  readonly newPlanFolders: readonly string[];
 }
 
 type Request = () => Promise<{ refusal?: string | null }>;
@@ -27,12 +28,14 @@ type Request = () => Promise<{ refusal?: string | null }>;
 export interface Plans {
   /** Undefined until the first read. */
   readonly snapshot: Snapshot | undefined;
+  /** Where the first item can create the plan, with the default first. Empty when a plan exists. */
+  readonly newPlanFolders: readonly string[];
   /** Why the last read failed. The snapshot is then out of date. */
   readonly error: Error | null;
   readonly retry: () => void;
   readonly change: (operation: Operation) => void;
   /** Resolves with the reason when the plan did not change, and reports it nowhere else. */
-  readonly save: (operation: Operation) => Promise<string | null>;
+  readonly save: (operation: Operation, newPlanFolder?: string) => Promise<string | null>;
   readonly undo: (target: UndoTarget) => void;
   /** Resolves with false when the marks stay. */
   readonly markSeen: (ids: SeenIds) => Promise<boolean>;
@@ -54,10 +57,10 @@ export function usePlans(workspaceId: string): Plans {
     queryKey,
     queryFn: async (): Promise<Versioned> => {
       const previous = queries.getQueryData<Versioned>(queryKey);
-      const { version, snapshot } = await read({ workspaceId, known: previous?.version }).catch((error) => {
+      const { version, snapshot, newPlanFolders } = await read({ workspaceId, known: previous?.version }).catch((error) => {
         throw new Error(messageFor(error, NOT_READ));
       });
-      return snapshot === null ? previous! : { version, snapshot };
+      return { version, snapshot: snapshot ?? previous!.snapshot, newPlanFolders };
     },
     refetchInterval: REFRESH_MS,
     // the host can be this machine, which needs no internet connection
@@ -94,10 +97,11 @@ export function usePlans(workspaceId: string): Plans {
   };
   return {
     snapshot: plans.data?.snapshot,
+    newPlanFolders: plans.data?.newPlanFolders ?? [],
     error: plans.error,
     retry: () => void plans.refetch(),
     change: (operation) => void sendOrToast(() => change({ workspaceId, operation })),
-    save: (operation) => send(() => change({ workspaceId, operation })),
+    save: (operation, newPlanFolder) => send(() => change({ workspaceId, operation, newPlanFolder })),
     undo: (target) => void sendOrToast(() => undo({ workspaceId, target })),
     markSeen: (ids) => sendOrToast(() => markSeen({ workspaceId, ...ids })),
     ask: (message) => {
