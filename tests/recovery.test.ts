@@ -39,7 +39,7 @@ function ticketWith(name: string) {
 async function mealProject() {
   const home = await mkdtemp(join(tmpdir(), "plan-recovery-"));
   const root = join(home, "project");
-  const plans = join(root, "plans");
+  const plans = join(root, "plan-trees");
   await mkdir(plans, { recursive: true });
   await writeFile(join(plans, "plan.what.md"), WHAT);
   await writeFile(join(plans, "plan.how.md"), HOW);
@@ -149,7 +149,7 @@ async function stopAtEveryStep({ prepare, change }: Scenario, stays: boolean): P
 
     const next = stays ? storeOn(NODE_DISK) : stopped;
     const after = await contentOf(next, root, plans);
-    const state = await readdir(join(root, "plans", ".local"));
+    const state = await readdir(join(root, "plan-trees", ".local"));
 
     assert.deepEqual(state.filter((name) => /\.tmp$|journal\./.test(name)), [], `leftovers of step ${step}`);
     if (failure !== null) assert.equal(after, before, `stopped at step ${step}`);
@@ -235,8 +235,8 @@ test("a damaged state file is kept, and the notice stays until the user saw it a
   const { home, root, storeOn } = await mealProject();
   const store = storeOn(NODE_DISK);
   await store.changeAsAgent(root, PLANNER, [REMOVAL]);
-  const state = join(home, "project", "plans", ".local");
-  const name = (await readdir(state)).find((file) => file === "state.json")!;
+  const state = join(home, "project", "plan-trees", ".local");
+  const name = (await readdir(state)).find((file) => file === "paseo.json")!;
   await writeFile(join(state, name), '{"version":2,"rec');
 
   const { notice, removals } = (await store.read(root)).snapshot;
@@ -254,8 +254,8 @@ test("a damaged journal is kept with a notice", async () => {
   const { home, root, storeOn } = await mealProject();
   const store = storeOn(NODE_DISK);
   await store.changeAsAgent(root, PLANNER, [REMOVAL]);
-  const state = join(home, "project", "plans", ".local");
-  const name = (await readdir(state)).find((file) => file === "state.json")!;
+  const state = join(home, "project", "plan-trees", ".local");
+  const name = (await readdir(state)).find((file) => file === "paseo.json")!;
   await writeFile(join(state, name.replace(".json", ".journal.applying.json")), "{");
 
   const { notice, removals } = await store.snapshot(root);
@@ -461,8 +461,8 @@ test("the notice goes away only after the user could see it, and the kept file 3
 test("two problems at the same time both show a notice", async (context) => {
   context.mock.method(console, "error", () => undefined);
   const { home, root, storeOn } = await editedAfterCrash("before");
-  const state = join(home, "project", "plans", ".local");
-  const name = (await readdir(state)).find((file) => file === "state.json");
+  const state = join(home, "project", "plan-trees", ".local");
+  const name = (await readdir(state)).find((file) => file === "paseo.json");
   await writeFile(join(state, name ?? "missing"), "{");
 
   const { notice } = await storeOn(NODE_DISK).snapshot(root);
@@ -601,7 +601,7 @@ test("a change is refused with a sentence when another process does not finish",
 
   await assert.rejects(
     storeOn(NODE_DISK, 200).changeAsUser(root, addition("gggggg")),
-    /Another Paseo process is still changing this plan/,
+    /Another program is still changing this plan/,
   );
 });
 
@@ -618,13 +618,13 @@ test("the changes of several processes at once all arrive", async (context) => {
 
 test("temporary files of a dead process go away, and those of a live one stay", async (context) => {
   const { home, root, storeOn } = await mealProject();
-  const state = join(home, "project", "plans", ".local");
-  const leftovers = ["state.json.abc123.tmp", "state.journal.staging.json.abc123.tmp"];
+  const state = join(home, "project", "plan-trees", ".local");
+  const leftovers = ["paseo.json.abc123.tmp", "paseo.journal.staging.json.abc123.tmp"];
   await Promise.all(leftovers.map((file) => writeFile(join(state, file), "{")));
   const other = startOther(context, "pause", home, "x");
   await once(other, "message");
   await writeFile(join(state, leftovers[0]), "live");
-  await assert.rejects(storeOn(NODE_DISK, 100).snapshot(root), /Another Paseo process/);
+  await assert.rejects(storeOn(NODE_DISK, 100).snapshot(root), /Another program/);
   assert.equal(await readFile(join(state, leftovers[0]), "utf8"), "live");
   other.kill("SIGKILL");
   await once(other, "exit");

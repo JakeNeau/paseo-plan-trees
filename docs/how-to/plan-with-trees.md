@@ -21,7 +21,7 @@ outer one suits a plan that you do not want to commit with the code. If the pane
 **Where to keep the plan**, choose a folder before you add the first item.
 
 An agent that adds the first item uses the outermost repository. To choose another
-folder, add the first item yourself. To move a plan later, move its `plans/` folder.
+folder, add the first item yourself. To move a plan later, move its `plan-trees/` folder.
 
 ## Work out what you want
 
@@ -34,7 +34,7 @@ folder, add the first item yourself. To move a plan later, move its `plans/` fol
 **Edit** also changes the wording, the note, the kind, and the place of an item.
 
 **Delete** removes an item, everything inside it, and every ticket in it. The panel
-cannot restore what you delete yourself, so commit `plans/` first if you may need it.
+cannot restore what you delete yourself, so commit `plan-trees/` first if you may need it.
 
 ## Work out how to build it
 
@@ -126,7 +126,7 @@ control to review those edits.
   overwrite the other change, or copy your text and choose **Discard**.
 - **The plan may be out of date:** the panel cannot reach the plan. It tries again every
   two seconds.
-- **Another Paseo process is still changing this plan:** wait a moment, and try again.
+- **Another program is still changing this plan:** wait a moment, and try again.
 - **A change to the plan was interrupted:** Paseo stopped during a change, and someone edited
   a plan file before the plugin could repair it. The edit stays. Check both trees. The message
   names a file with the earlier content, so you can copy back what you miss.
@@ -148,29 +148,32 @@ beside it.
 
 ## Edit the files
 
-The What tree is `plans/plan.what.md`, and the How tree is `plans/plan.how.md`.
-Commit the `plans/` folder to the repository that contains it. The plugin does not
-commit it for you. Git ignores `plans/.local/`, which holds your marks and Undo records.
+The What tree is `plan-trees/plan.what.md`, and the How tree is `plan-trees/plan.how.md`.
+Commit the `plan-trees/` folder to the repository that contains it. The plugin does not
+commit it for you. Git ignores `plan-trees/.local/`, which holds your marks and Undo records.
 
 Keep each `^id` when you edit a file by hand, because links and tickets use it. The
 panel names the problem when it cannot read a file, and leaves that file unchanged.
 
-To delete a tree, delete its file and its folder in `plans/tickets/`.
+To delete a tree, delete its file and its folder in `plan-trees/tickets/`.
 
-The [reference](../reference/plan-trees.md) describes the file format.
+[File format](../reference/file-format.md) describes the files, also for other programs.
 
 ## Move items from an older version
 
-Older versions kept several trees, such as `meals.what.md` and `release.how.md`. The
+Older versions used a folder named `plans/`, which the plugin no longer reads. If it already
+holds `plan.what.md` or `plan.how.md`, rename the folder to `plan-trees/`. You are then done.
+
+The oldest versions kept several trees, such as `meals.what.md` and `release.how.md`. The
 plugin now reads only `plan.what.md` and `plan.how.md`. It ignores the other tree
 files and leaves them unchanged, so their items do not appear until you move them.
 
 The plugin discards suggestions that were still open in the older version. You cannot
 recover them in the panel.
 
-1. Commit or copy the `plans/` folder.
-2. Create `plans/plan.what.md` with the first line `# What I want`, unless it exists.
-3. Create `plans/plan.how.md` with the first line `# How to build it`, unless it exists.
+1. Commit or copy the `plans/` folder, and rename it to `plan-trees/`.
+2. Create `plan-trees/plan.what.md` with the first line `# What I want`, unless it exists.
+3. Create `plan-trees/plan.how.md` with the first line `# How to build it`, unless it exists.
 4. In `plan.what.md`, add one want for each old What tree, such as `- Plan meals ^meals`.
 5. Copy the items of that tree below the want, and indent every line by two more spaces.
 6. Copy the items of the old How trees into `plan.how.md` in the same way.
@@ -200,7 +203,7 @@ Ticket folders keep their ID but move to the folder of the new tree:
 
 | Old folder | New folder |
 |---|---|
-| `plans/tickets/meals.what/a1b2c3/` | `plans/tickets/plan.what/a1b2c3/` |
-| `plans/tickets/release.how/s1t2u3/` | `plans/tickets/plan.how/s1t2u3/` |
+| `plan-trees/tickets/meals.what/a1b2c3/` | `plan-trees/tickets/plan.what/a1b2c3/` |
+| `plan-trees/tickets/release.how/s1t2u3/` | `plan-trees/tickets/plan.how/s1t2u3/` |
 
 After you check the result in the panel, you can delete the old files.

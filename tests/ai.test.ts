@@ -128,7 +128,7 @@ function item(id: string, text: string, more: Partial<Item> = {}): Item {
 function snapshotOf(what: Item[], how: Item[] = []): Snapshot {
   const tree = { title: "Meals", intro: "", openQuestions: 0, steps: {}, problem: null };
   return {
-    folder: "plans",
+    folder: "plan-trees",
     what: { ...tree, kind: "what", items: what },
     how: { ...tree, kind: "how", items: how },
     changes: [],

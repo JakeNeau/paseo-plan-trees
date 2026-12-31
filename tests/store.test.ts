@@ -17,7 +17,7 @@ const NOON = new Date("2026-01-01T12:00:00Z");
 async function projectWith(files: Record<string, string>) {
   const home = await mkdtemp(join(tmpdir(), "plan-trees-"));
   const root = join(home, "project");
-  const plans = join(root, "plans");
+  const plans = join(root, "plan-trees");
   await mkdir(plans, { recursive: true });
   await Promise.all(Object.entries(files).map(([file, content]) => writeFile(join(plans, file), content)));
   const store = new PlanStore({ home, now: () => NOON });
@@ -768,7 +768,7 @@ test("a state file from before the change records loads as empty", async () => {
   const operation = { type: "remove", file: "meals.what.md", id: "aaaaaa" };
   await mkdir(join(plans, ".local"));
   await writeFile(
-    join(plans, ".local", "state.json"),
+    join(plans, ".local", "paseo.json"),
     JSON.stringify({ suggestions: [{ id: "s1", operation, author: "Planner", createdAt: "" }], freeEditUntil: null }),
   );
 

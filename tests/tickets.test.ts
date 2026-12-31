@@ -14,7 +14,7 @@ const BRIEF = "## Summary\nA list.\n\n## Background\nNone exists.\n\n## Effect\n
 
 async function release(tree = TREE) {
   const home = await mkdtemp(join(tmpdir(), "plan-tickets-"));
-  const plans = join(home, "project", "plans");
+  const plans = join(home, "project", "plan-trees");
   await mkdir(plans, { recursive: true });
   await writeFile(join(plans, "plan.how.md"), tree);
   const store = new PlanStore({ home });

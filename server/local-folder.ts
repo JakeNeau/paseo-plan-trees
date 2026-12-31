@@ -12,12 +12,17 @@ export function localFolder(plansFolder: string): string {
   return join(plansFolder, LOCAL);
 }
 
+/** Every program that changes the plan must use this lock, so its name is part of the file format. */
+export function lockPath(plansFolder: string): string {
+  return join(localFolder(plansFolder), "lock");
+}
+
 /** Creates the folder so that Git ignores it, whatever the repository itself ignores. */
 export async function prepareLocalFolder(plansFolder: string): Promise<void> {
   // a recovery writes to the paths in its journal, which must not come from someone else's commit
   if (await isTracked(plansFolder)) {
     throw new RejectedChange(
-      `Git tracks ${LOCAL} in the plans folder, but its content must come from this computer. Remove it from Git, or delete it if you do not know where it came from.`,
+      `Git tracks ${LOCAL} in the plan-trees folder, but its content must come from this computer. Remove it from Git, or delete it if you do not know where it came from.`,
     );
   }
   const folder = localFolder(plansFolder);

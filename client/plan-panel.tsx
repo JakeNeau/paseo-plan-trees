@@ -405,7 +405,7 @@ function Plan({
         <Card theme={theme}>
           <CardSection theme={theme} first>
             <Notice theme={theme} icon="TriangleAlert" tone="danger" title="The plan file cannot be read">
-              {`plans/plan.${tree}.md stays unchanged until someone corrects it. ${index.tree.problem}`}
+              {`plan-trees/plan.${tree}.md stays unchanged until someone corrects it. ${index.tree.problem}`}
             </Notice>
           </CardSection>
         </Card>

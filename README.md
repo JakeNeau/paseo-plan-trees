@@ -5,7 +5,9 @@ what you want, and how to build it, in two linked trees. The trees are Markdown
 files in your project.
 
 - [Plan with trees](docs/how-to/plan-with-trees.md) shows how to use the panel.
-- [Trees, files, and agent access](docs/reference/plan-trees.md) states the exact
+- [File format](docs/reference/file-format.md) defines the files, so that other programs
+  can use the same plan.
+- [Trees and agent access](docs/reference/plan-trees.md) states the exact
   rules, including what the plugin sends to a model provider.
 
 If you used a version with several trees,
@@ -88,7 +90,7 @@ To try a change, install the checkout by its absolute path. After each edit, run
 | `server/reversal.ts` | Computes what Undo restores, or why it cannot |
 | `server/summary.ts` | Describes a change in sentences |
 | `server/places.ts` | Finds the plan of a workspace, and the folders that a new plan can go in |
-| `server/local-folder.ts` | Creates `plans/.local/`, and refuses one that Git tracks |
+| `server/local-folder.ts` | Creates `plan-trees/.local/`, and refuses one that Git tracks |
 | `server/store.ts` | Serializes reads and writes, and keeps private state |
 | `server/tools.ts` | Defines the agent tools and the instruction for agents |
 | `server/ai-search.ts` | Runs the AI search, and limits the agents that the plugin starts |
@@ -110,7 +112,7 @@ To try a change, install the checkout by its absolute path. After each edit, run
 | Other files in `client/` | Draw or support the parts of these screens |
 | `tests/recovery.test.ts` | Tests interrupted changes, damaged files, and how long records stay |
 | `tests/places.test.ts` | Tests which plan a workspace uses, and where a new one can go |
-| `tests/local-folder.test.ts` | Tests that the local files stay out of Git and out of a new checkout |
+| `tests/local-folder.test.ts` | Tests that the local files stay out of Git, and that other programs can share a plan |
 | `tests/other-process.ts` | Runs a second process for the lock tests |
 | Other files in `tests/` | Test the trees, tickets, store, AI features, map, marks, and client text |
 

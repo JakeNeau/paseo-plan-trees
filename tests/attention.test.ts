@@ -43,7 +43,7 @@ function removal(id: string): Removal {
 
 function snapshot(changes: Change[], removals: Removal[] = []): Snapshot {
   return {
-    folder: "/project/plans",
+    folder: "/project/plan-trees",
     what: tree("what"),
     how: tree("how"),
     changes,

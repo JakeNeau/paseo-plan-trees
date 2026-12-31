@@ -4,14 +4,14 @@ import type { TreeKind } from "../shared/contract.ts";
 import { isMissing } from "./files.ts";
 import { treeFile } from "./markdown.ts";
 
-const PLANS = "plans";
+const PLANS = "plan-trees";
 const TREES: readonly TreeKind[] = ["what", "how"];
 const TREE_FILE = /^[a-z0-9][a-z0-9-]*\.(what|how)\.md$/;
 
 export interface PlanPlace {
-  /** The `plans` folder to use. It may not exist yet. */
+  /** The `plan-trees` folder to use. It may not exist yet. */
   readonly folder: string;
-  /** Every `plans` folder that a new plan can go in, with the default first. Empty when a plan exists. */
+  /** Every `plan-trees` folder that a new plan can go in, with the default first. Empty when a plan exists. */
   readonly newPlanFolders: readonly string[];
 }
 

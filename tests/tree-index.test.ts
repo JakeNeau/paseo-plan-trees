@@ -57,7 +57,7 @@ function unseenRemoval(treeKind: Tree["kind"], parentId: string | null): Removal
 
 function snapshot(fields: Partial<Snapshot>): Snapshot {
   return {
-    folder: "/project/plans",
+    folder: "/project/plan-trees",
     what: tree("what", []),
     how: tree("how", []),
     changes: [],

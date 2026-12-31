@@ -11,7 +11,7 @@ const PLANNER = { id: "agent-1", name: "Planner" };
 const HOW = "# Release\n\n- [ ] Storage ^aaaaaa\n- [ ] List ^bbbbbb\n";
 const REMOVAL: Operation = { type: "remove", tree: "how", id: "aaaaaa", reason: "Not needed." };
 
-/** Every folder below `plans` that can hide a link, seen from the ticket of the first step. */
+/** Every folder below `plan-trees` that can hide a link, seen from the ticket of the first step. */
 const LINKED_FOLDERS = ["tickets", "tickets/plan.how", "tickets/plan.how/aaaaaa"];
 
 function ticketUpdate(body: string, ticketBase?: string): Operation {
@@ -22,7 +22,7 @@ function ticketUpdate(body: string, ticketBase?: string): Operation {
 async function project() {
   const home = await mkdtemp(join(tmpdir(), "plan-links-"));
   const root = join(home, "project");
-  const plans = join(root, "plans");
+  const plans = join(root, "plan-trees");
   await mkdir(plans, { recursive: true });
   await writeFile(join(plans, "plan.how.md"), HOW);
   const storeOn = (disk: Disk) => new PlanStore({ home, disk });
@@ -66,7 +66,7 @@ for (const folder of LINKED_FOLDERS) {
     const { root, plans, store, outside } = await project();
     await moveOutside(plans, folder, outside);
     const before = await contentOf(outside);
-    const refusal = new RegExp(`plans/${folder} is a symbolic link`);
+    const refusal = new RegExp(`plan-trees/${folder} is a symbolic link`);
 
     await assert.rejects(store.changeAsUser(root, ticketUpdate("Mine")), refusal);
     await assert.rejects(store.changeAsAgent(root, PLANNER, [ticketUpdate("Theirs")]), refusal);
@@ -99,7 +99,7 @@ for (const folder of LINKED_FOLDERS) {
     await rename(join(plans, folder), join(plans, "old")).catch(() => undefined);
     await symlink(outside, join(plans, folder));
     const { removals, batches } = await store.snapshot(root);
-    const refusal = new RegExp(`plans/${folder} is a symbolic link`);
+    const refusal = new RegExp(`plan-trees/${folder} is a symbolic link`);
 
     await assert.rejects(store.undo(root, { type: "removal", id: removals[0].id }), refusal);
     await assert.rejects(store.undo(root, { type: "batch", id: batches[0].id }), refusal);
@@ -130,7 +130,7 @@ for (const phase of ["staging", "applying"]) {
 
     await assert.rejects(
       store.changeAsAgent(root, PLANNER, [ticketUpdate("Theirs", revision)]),
-      /plans\/tickets is a symbolic link/,
+      /plan-trees\/tickets is a symbolic link/,
     );
 
     assert.deepEqual(await contentOf(outside), before);
@@ -229,10 +229,10 @@ for (const [name, operation] of Object.entries(INTERRUPTED)) {
         const place = `stopped at step ${step}`;
         assert.deepEqual(await contentOf(outside), before, place);
         assert.equal(how.items.length + removals.length, 2, place);
-        const state = await readdir(join(home, "project", "plans", ".local"));
+        const state = await readdir(join(home, "project", "plan-trees", ".local"));
         assert.deepEqual(state.filter((file) => /\.tmp$|journal\./.test(file)), [], place);
         const copies = await Promise.all(
-          state.filter((file) => file.includes(".kept-")).map((file) => readFile(join(home, "project", "plans", ".local", file), "utf8")),
+          state.filter((file) => file.includes(".kept-")).map((file) => readFile(join(home, "project", "plan-trees", ".local", file), "utf8")),
         );
         assert.equal(copies.length === 0, notice === null, place);
         // A complete change keeps the earlier ticket for Undo.

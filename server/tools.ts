@@ -16,7 +16,7 @@ import { branchOf } from "./operations.ts";
 import { rejectUnexplained } from "./proposals.ts";
 import type { PlanStore } from "./store.ts";
 
-export const AGENT_INSTRUCTIONS = `This project keeps its plan in two trees. The What tree (plans/plan.what.md) records what the user wants and what is still an open question. The How tree (plans/plan.how.md) records the build steps, the What item that each step delivers, and which steps are ready.
+export const AGENT_INSTRUCTIONS = `This project keeps its plan in two trees. The What tree (plan-trees/plan.what.md) records what the user wants and what is still an open question. The How tree (plan-trees/plan.how.md) records the build steps, the What item that each step delivers, and which steps are ready.
 - Read the trees with plan_trees_read before you plan or build work that they cover, and again before you change them.
 - Change them only with plan_trees_change. Never edit these files directly, because the user would not see what you changed.
 - Your changes apply at once. The Plan panel marks each item that you add or change until the user looks at it, and the user can undo your change. Give a reason that the user understands without this chat.

@@ -1,4 +1,4 @@
-# Trees, files, and agent access
+# Trees and agent access
 
 A project has one What tree and one How tree.
 
@@ -61,119 +61,46 @@ A ticket can show two kinds of picture:
 
 ## Files
 
-Trees are Markdown files in `plans/`, so version control can record their history.
-`plan.what.md` holds the What tree:
+The trees and tickets are files in `plan-trees/`. [File format](file-format.md) defines
+them, and also how another program can use the same plan. The plugin follows that page and
+adds these rules:
 
-```markdown
-# Plan meals for the week
-
-- Works for several people ^a1b2c3
-  - Each person has their own diet ^d4e5f6
-  - [?] What if two diets conflict? ^g7h8i9
-    > Most planners pick the stricter diet.
-- [=] How many days ahead? ^j1k2l3
-  = Seven
-- [-] Order groceries ^m4n5o6
-```
-
-`plan.how.md` holds the How tree:
-
-```markdown
-# First release
-
-- [x] Save each person's diet ^p7q8r9
-  what: ^d4e5f6
-- [ ] Check for diet conflicts ^s1t2u3
-  what: ^a1b2c3
-  waits: ^p7q8r9
-```
-
-- The plugin reads only these two tree files. It ignores tree files with other names,
+- It reads only `plan.what.md` and `plan.how.md`. It ignores tree files with other names,
   such as `meals.what.md`, and leaves them unchanged. The guide shows how to
   [move their items](../how-to/plan-with-trees.md#move-items-from-an-older-version).
-- The first line is the title. Text between the title and the first item is an introduction.
-- `^id` identifies an item, so links survive edits. An ID has 2 to 40 lowercase
-  letters, digits, or hyphens, and does not start with a hyphen. The plugin adds
-  missing IDs when it next writes the file.
-- `what:` holds the ID of one What item, not the name of a file. `waits:` holds the
-  IDs of one or more steps, separated by commas.
-- `>` lines hold notes. A `=` line holds the answer to a question.
-- [Handwritten lines](#handwritten-lines) lists the other forms that the plugin accepts.
-- `tickets/plan.what/<id>/ticket.md` or `tickets/plan.how/<id>/ticket.md` holds the
-  ticket of an item. Its mockups are in the same folder. Removing an item removes its
-  ticket and mockups.
-- The plugin manages `ticket.md` and only the mockups that it links. It leaves other files
-  in the folder unchanged. It refuses a change that would overwrite one of them.
-- The plugin never writes a tree file that it cannot read completely. The panel states
-  the problem and its line.
-- `plan.what.md` and `plan.how.md` can be symbolic links. A change writes the target and
-  keeps the link. The panel reports a link to a missing file as a file that it cannot read.
-- The plugin ignores a `ticket.md` or a mockup that is a symbolic link, and does not
-  overwrite it.
-- The same rule covers every ticket below a linked folder: `tickets`, `tickets/plan.what`,
-  `tickets/plan.how`, or the folder of one item. Such a ticket reads as missing. The plugin
-  refuses a change that would write it, and names the linked folder. The user can still
-  remove the item, which leaves the link and its target unchanged. Restoring that item
-  brings it back without a ticket.
-- `plans/` itself can be a symbolic link.
+- The panel names the first problem of a tree that it cannot read, with its line number.
+  It reports a link to a missing file in the same way.
+- It accepts [handwritten lines](file-format.md#handwritten-lines), and writes its own form
+  at the next change of that tree.
+- It manages `ticket.md` and only the mockups that it links. It refuses a change that would
+  overwrite another file in the folder.
+- It ignores a `ticket.md` or a mockup that is a symbolic link, and does not overwrite it.
+- A ticket below a linked folder reads as missing. The plugin refuses a change that would
+  write it, and names the linked folder. The user can still remove the item, which leaves
+  the link and its target unchanged. Restoring that item brings it back without a ticket.
 
-### Where the plugin looks
+### Where a new plan goes
 
-The plugin looks for `plans/` in the workspace folder and then in each folder above it.
-The search ends at the first folder whose parent is not inside a Git repository. A
-repository inside another repository can therefore use the plan of the outer one, at any
-depth. The folders need no particular names or structure.
+The plugin [finds a plan](file-format.md#find-the-plan) in the workspace folder or above it.
+The search follows the folders on disk. A worktree outside the folder of its main checkout
+does not find a plan that exists only there.
 
-- Outside a Git repository, the plugin looks only in the workspace folder.
-- The search never reaches the home directory or a folder above it.
-- The search follows the folders on disk. A worktree outside the folder of its main
-  checkout does not find a plan that exists only there.
+If there is no plan, the first item creates `plan-trees/`:
 
-The plugin uses the first of these that exists:
+- It can go in the workspace folder, or at the top of any repository that contains it. The
+  panel offers these folders when there are several.
+- The default is the outermost repository. An agent that adds the first item always uses
+  the default.
+- If a `plan-trees/` holds only tree files with other names, the plugin uses the nearest one.
 
-1. The nearest `plans/` that contains `plan.what.md` or `plan.how.md`.
-2. The nearest `plans/` that contains only tree files with other names.
-3. A new `plans/`, which the plugin creates with the first item.
+### Changes from several programs
 
-A new `plans/` can go in the workspace folder, or at the top of any repository that
-contains it. The panel offers these folders when there are several. The default is the
-outermost repository. An agent that adds the first item always uses the default.
+Only one program at a time changes a plan. The plugin waits up to 10 seconds for the
+[lock](file-format.md#change-the-plan). It then stops with the message "Another program is
+still changing this plan. Try again later."
 
-### Handwritten lines
-
-The plugin accepts these forms, and writes its own form at the next change of that tree:
-
-- An item starts with `-`, `*`, or `+` and a space or a tab.
-- Each level is indented by two spaces or by one tab.
-- A marker such as `[?]` comes before the text. An item without one is a want or an open step.
-- `>`, `=`, `what:`, and `waits:` lines are indented, and belong to the item above them.
-- `what:` and `waits:` accept an ID with or without `^`.
-- A repeated ID stays with the first item. The later item gets a new ID.
-- Blank lines have no effect.
-
-The panel reports these problems one at a time, each with its line number:
-
-- The title is missing or is not the first line.
-- The indentation of an item mixes spaces and tabs, has an odd number of spaces, or skips a
-  level.
-- An item has no text.
-- A marker has no meaning in the tree, such as `[x]` in the What tree.
-- An item with the marker `[=]` has no answer.
-- A `what:` line does not hold exactly one ID, or a step has two of these lines.
-- A `waits:` line holds something other than IDs.
-- A detail does not fit the item, such as an answer below a want.
-- Other text follows the first item.
-- The text is not valid UTF-8.
-
-### Changes from several processes
-
-Only one Paseo process at a time changes a plan. Another process waits up to 10 seconds. It
-then stops with the message "Another Paseo process is still changing this plan. Try again
-later."
-
-The lock is the file `plans/.local/state.lock`. Do not delete it while Paseo runs, because
-two processes could then change the plan at the same time. The file does not block the plan
-after its process ends.
+A change by another program appears in the panel like an edit by hand. It creates no mark,
+and the panel cannot undo it.
 
 ### Interrupted changes
 
@@ -188,13 +115,13 @@ The plugin never overwrites an edit that someone made in the meantime:
   **Removed from here**.
 - Otherwise, the plugin undoes the rest of the change.
 
-After a repair around an edit, the panel shows a notice. It names a file in `plans/.local/`
+After a repair around an edit, the panel shows a notice. It names a file in `plan-trees/.local/`
 that holds the earlier content of every file in the change:
 
-- `state.kept-completed-<id>.md` after the plugin completed the change.
-- `state.kept-undone-<id>.md` after the plugin undid the change.
+- `paseo.kept-completed-<id>.md` after the plugin completed the change.
+- `paseo.kept-undone-<id>.md` after the plugin undid the change.
 
-If the recovery file is damaged, the plugin keeps it as `state.kept-journal-<id>.json`. The
+If the recovery file is damaged, the plugin keeps it as `paseo.kept-journal-<id>.json`. The
 panel then asks the user to check both trees.
 
 A notice goes away when a panel has loaded it and the user then changes the plan or uses
@@ -267,7 +194,7 @@ changed, and the reason.
   returns to the nearest container that remains.
 - The panel cannot restore an item that the user deleted. Use version control.
 
-Marks and change records are not part of the plan. They stay in `plans/.local/`, with the
+Marks and change records are not part of the plan. They stay in `plan-trees/.local/`, with the
 links between items and chats. The records contain the earlier text, tickets, and mockups.
 
 - The folder contains its own `.gitignore`, so Git ignores it without a change to yours.
@@ -281,7 +208,7 @@ links between items and chats. The records contain the earlier text, tickets, an
 - The plugin always keeps a change or a removal that the user has not looked at.
 - It keeps the others for 30 days, and always keeps the latest 200 changes and the latest
   200 removals. After that, the user cannot undo or restore them.
-- If the history file is damaged, the plugin keeps it as `state.kept-state-<id>.json` and
+- If the history file is damaged, the plugin keeps it as `paseo.kept-state-<id>.json` and
   starts a new one. All marks, Undo and Restore records, and links between items and chats
   are lost. The trees and tickets stay. The panel shows a notice, which goes away like the
   notices of [interrupted changes](#interrupted-changes).
@@ -436,7 +363,7 @@ it removes the helper when a panel next reads a plan.
 
 - A step links at most one What item.
 - The panel cannot start an agent that builds a step.
-- The panel cannot delete a tree. Delete its file and its folder in `plans/tickets/`
+- The panel cannot delete a tree. Delete its file and its folder in `plan-trees/tickets/`
   instead.
 - The panel does not warn when a ticket is outdated because a related item changed.
 - The panel cannot edit the HTML of a mockup. Edit its file, or ask an agent.

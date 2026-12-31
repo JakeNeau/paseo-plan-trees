@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { z } from "zod";
 import type { Chat, Operation, Snapshot, Tree, TreeKind, UndoTarget } from "../shared/contract.ts";
 import type { Ticket } from "../shared/ticket.ts";
@@ -18,7 +18,7 @@ import {
   undone,
   withoutOldEntries,
 } from "./history.ts";
-import { localFolder, prepareLocalFolder } from "./local-folder.ts";
+import { localFolder, lockPath, prepareLocalFolder } from "./local-folder.ts";
 import { LockTimeout, withLock } from "./lock.ts";
 import { type Document, emptyTree, parseTree, renderReadableTree, treeFile, UnreadableTree } from "./markdown.ts";
 import { dismissNotices, isNoticeFile, keptStatePath, noticeOf, removeOldCopies } from "./notices.ts";
@@ -59,7 +59,7 @@ interface Reading {
   readonly removedChats: string[];
 }
 
-/** What the store remembers about one `plans` folder between two calls. */
+/** What the store remembers about one `plan-trees` folder between two calls. */
 interface FolderMemory {
   readonly cache: FileCache;
   loaded?: Loaded;
@@ -73,7 +73,7 @@ export interface PlanStoreOptions {
   readonly home: string;
   readonly now?: () => Date;
   readonly disk?: Disk;
-  /** How long to wait for another Paseo process that changes the same plan. */
+  /** How long to wait for another program that changes the same plan. */
   readonly lockTimeoutMs?: number;
 }
 
@@ -194,14 +194,14 @@ export class PlanStore {
     }
   }
 
-  /** Keeps other Paseo processes from changing or repairing the plan during the work. */
+  /** Keeps other programs from changing or repairing the plan during the work. */
   async #locked<Result>(folder: string, work: () => Promise<Result>): Promise<Result> {
     await prepareLocalFolder(folder);
     try {
-      return await withLock(`${statePrefix(folder)}.lock`, this.#options.lockTimeoutMs, work);
+      return await withLock(lockPath(folder), this.#options.lockTimeoutMs, work);
     } catch (error) {
       if (!(error instanceof LockTimeout)) throw error;
-      throw new RejectedChange("Another Paseo process is still changing this plan. Try again later.");
+      throw new RejectedChange("Another program is still changing this plan. Try again later.");
     }
   }
 
@@ -256,11 +256,11 @@ export class PlanStore {
     const stateFiles = await this.#stateFiles(folder);
     if (known && !stateFiles.some(isLeftover) && (await this.#isCurrent(known, stateFiles))) return known;
     // Nothing changed the plan here yet. Looking at it must not create files, or even an empty plan.
-    if (stateFiles.length === 0) return this.#load(folder);
+    if ((await folderNames(localFolder(folder))).size === 0) return this.#load(folder);
     return this.#locked(folder, () => this.#load(folder));
   }
 
-  /** The caller must hold the lock, unless the plan has no local files. */
+  /** The caller must hold the lock, unless the plan has no local folder yet. */
   async #load(folder: string): Promise<Loaded> {
     const memory = this.#memoryOf(folder);
     await this.#repair(folder);
@@ -362,7 +362,8 @@ export class PlanStore {
   }
 
   async #stateFiles(folder: string): Promise<string[]> {
-    return [...(await folderNames(localFolder(folder)))].toSorted();
+    const prefix = `${basename(statePrefix(folder))}.`;
+    return [...(await folderNames(localFolder(folder)))].filter((name) => name.startsWith(prefix)).toSorted();
   }
 }
 
@@ -370,9 +371,12 @@ function statePath(folder: string): string {
   return `${statePrefix(folder)}.json`;
 }
 
-/** The names of all files that the store keeps for a plan start with this path and a dot. */
+/**
+ * The names of all files that the store keeps for a plan start with this path and a dot. Other
+ * programs can keep files under their own name in the same folder.
+ */
 function statePrefix(folder: string): string {
-  return join(localFolder(folder), "state");
+  return join(localFolder(folder), "paseo");
 }
 
 /** Null when the default applies. */
