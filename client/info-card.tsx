@@ -25,7 +25,6 @@ export interface InfoCardActions {
   readonly zoom: (sectionId: string | null) => void;
   readonly openTicket: (id: string) => void;
   readonly toggleEditing: () => void;
-  readonly openChat: () => void;
 }
 
 export function InfoCard({
@@ -62,7 +61,23 @@ export function InfoCard({
   return (
     <Card theme={theme} label={`Selected: ${item.text}`} ref={ref}>
       <CardSection theme={theme} first>
-        <ItemHeading theme={theme} index={index} item={item} />
+        <ItemHeading
+          theme={theme}
+          index={index}
+          item={item}
+          trailing={
+            sectionId === zoomTarget ? null : (
+              <Button
+                theme={theme}
+                tone="quiet"
+                icon="ZoomIn"
+                label={isSection ? "Zoom in" : "Zoom to its section"}
+                hideLabel
+                onPress={() => actions.zoom(zoomTarget)}
+              />
+            )
+          }
+        />
         {summary === null ? (
           <Text style={{ ...body, color: colors.foregroundMuted }}>
             {item.ticket === null ? "This item has no ticket." : "The ticket has no summary."}
@@ -91,21 +106,12 @@ export function InfoCard({
       <Removals theme={theme} removals={removals} onRestore={(id) => actions.undo({ type: "removal", id })} />
       <Links theme={theme} tree={tree} indexes={indexes} marks={marks} item={item} onFollow={actions.follow} />
       <CardSection theme={theme}>
-        <ActionGrid>
-          <Button theme={theme} tone="primary" icon="MessageCircle" label="Chat" onPress={actions.openChat} />
-          {sectionId === zoomTarget ? null : (
-            <Button
-              theme={theme}
-              icon="ZoomIn"
-              label={isSection ? "Zoom in" : "Zoom to its section"}
-              style={{ paddingHorizontal: 6 }}
-              onPress={() => actions.zoom(zoomTarget)}
-            />
-          )}
+        <View style={{ flexDirection: "row", gap: 8 }}>
           <Button
             theme={theme}
             icon="FileText"
             label={item.ticket === null ? "Add ticket" : "View ticket"}
+            style={{ flex: 1 }}
             onPress={() => actions.openTicket(item.id)}
           />
           <Button
@@ -114,9 +120,10 @@ export function InfoCard({
             label="Edit"
             selected={editing}
             expanded={editing}
+            style={{ flex: 1 }}
             onPress={actions.toggleEditing}
           />
-        </ActionGrid>
+        </View>
       </CardSection>
     </Card>
   );
@@ -171,14 +178,30 @@ export function TreeCard({
   );
 }
 
-export function ItemHeading({ theme, index, item }: { theme: Theme; index: TreeIndex; item: Item }) {
+export function ItemHeading({
+  theme,
+  index,
+  item,
+  trailing,
+}: {
+  theme: Theme;
+  index: TreeIndex;
+  item: Item;
+  /** Sits at the end of the first line. */
+  trailing?: ReactNode;
+}) {
   const { colors } = theme;
   const state = index.stateOf(item.id);
   // the state names a want or a question already, but not a step or an item inside an excluded one
   const needsKind = item.kind === "step" || (state === "excluded" && item.kind !== "excluded");
   return (
     <>
-      <StateChip theme={theme} look={lookOf(theme, state)} prefix={needsKind ? KIND_NAMES[item.kind] : undefined} />
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <View style={{ flexShrink: 1 }}>
+          <StateChip theme={theme} look={lookOf(theme, state)} prefix={needsKind ? KIND_NAMES[item.kind] : undefined} />
+        </View>
+        {trailing}
+      </View>
       <Text
         accessibilityRole="header"
         style={{
@@ -211,23 +234,6 @@ export function WaitingReasons({ theme, index, item }: { theme: Theme; index: Tr
       <Text style={{ flex: 1, color: colors.foreground, fontSize: fontSize(theme, "base") }}>{reason}</Text>
     </View>
   ));
-}
-
-/** Two equal columns keep the actions aligned at every width. The first action fills its row when the count is odd. */
-function ActionGrid({ children }: { children: readonly ReactNode[] }) {
-  const actions = children.filter((child) => child !== null);
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {actions.map((child, position) => (
-        <View
-          key={position}
-          style={{ flexGrow: 1, flexBasis: position === 0 && actions.length % 2 === 1 ? "100%" : "40%" }}
-        >
-          {child}
-        </View>
-      ))}
-    </View>
-  );
 }
 
 function Progress({ theme, index, id }: { theme: Theme; index: TreeIndex; id: string | null }) {

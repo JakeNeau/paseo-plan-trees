@@ -139,7 +139,7 @@ Paseo agents get three tools:
 - `plan_trees_change` adds, updates, moves, or removes items in both trees, and writes
   tickets. One call takes at most 100 operations, and applies all of them or none.
 
-The helper agent of **Ask AI** does not get these tools.
+The helper agent of an AI search does not get these tools.
 
 A change from an agent applies at once. The user approves nothing. These rules apply:
 
@@ -238,6 +238,8 @@ Plan panel also keeps the text of an editor that the user closed, until the pane
 - A "not included" item is gray with its text struck through.
 - The strip above the map shows the top-level sections and the current position.
 - Pressing a block selects the item. Pressing a selected section again zooms in.
+- The magnifying glass on the card zooms to the selected section, or to the section that contains
+  the selected item. It is absent when the map already shows that section.
 - Escape, **Up one level**, **Top**, and the path zoom out.
 
 Every block is at least 24 pixels wide. When items would be narrower, the map does one of
@@ -274,13 +276,18 @@ another part of the item after the user looked at the revision.
 This action puts a request about a question or a ticket in the message box of the focused
 chat. The user reviews and sends the message.
 
-## Search and Ask AI
+## Search
 
 A search covers the whole shown tree.
 
 - **While typing:** the panel finds items that contain every word in the text, answer,
-  note, or ticket summary. This sends nothing to a model.
-- **Enter or Ask AI:** a model returns up to five items, each with a reason.
+  note, or ticket summary. This part sends nothing to a model.
+- **After a pause of about a second:** a model looks for items by meaning. The search needs at
+  least three characters. It returns up to five items, each with a reason. **Found by AI** shows
+  those that are not word matches.
+
+Enter starts the AI search at once. If the user cancels the choice of a model, typing sends
+nothing until the panel opens again. Search text that the tab restored starts no AI search.
 
 The map outlines the matches in the current section, and the strip outlines top-level
 sections that contain one. Searching does not move the map. Pressing a match selects it,
@@ -294,8 +301,15 @@ discards a pending answer.
 
 Every item has a chat. The tree itself has none.
 
-- **Start chat** starts a background Paseo agent. Its instructions tell it to ask one
-  question at a time before it changes the trees.
+- The chat is below the card of the selected item, and at the bottom of the ticket tab. Both
+  places show the same conversation.
+- In a wide Plan panel and in the ticket tab, the chat stays in sight while the rest scrolls.
+- The first message starts a background Paseo agent. Its instructions tell it to answer a
+  question without a change. For a change, they tell it to update the item, its ticket, and
+  everything in both trees that the change affects. It asks first when a request is unclear.
+- A chat keeps the instructions that it started with, also after an update of the plugin.
+- The panel keeps a first message that the user did not send, until the panel closes.
+- Escape does not zoom out while the focus is in the chat.
 - The chat stays with the item when the item moves.
 - Paseo stores which item a chat belongs to. The files of the plan do not name chats. After
   you move or rename the folder that holds the plan, items start new chats. The earlier
@@ -309,9 +323,9 @@ Every item has a chat. The tree itself has none.
 
 ## Model setting
 
-**Ask AI** and the item chats use one model for each Paseo host. No model is set at
-first. The first **Ask AI** or **Start chat** asks for one, says that plan text goes to
-its provider, and continues when the user chooses.
+The AI search and the item chats use one model for each Paseo host. No model is set at
+first. The first AI search or chat message asks for one, and says that plan text goes to
+its provider. It continues when the user chooses.
 
 Settings > Plugins > Plan Trees changes the model later. A chat that already started
 keeps its model.
@@ -326,29 +340,29 @@ subscription.
 
 ## What leaves your machine
 
-The plugin itself sends plan text only when the user uses **Ask AI** or an item chat, and
-only after the user chose a model. The receiver is the provider of that model.
+The plugin itself sends plan text only when the user uses the AI search or an item chat. The
+user must choose a model first. After that, each search sends plan text without a question. The receiver is the provider of that model.
 
 | Action | What the plugin sends |
 |---|---|
-| Enter or **Ask AI** | The question. For every item in the shown tree: ID, path, text, answer, note, and ticket summary. |
-| **Start chat** | The message. For the item: its tree, path, ID, kind, text, answer, note, done mark, link IDs, and ticket text without mockups. For each linked item in the other tree: ID and text. |
+| A pause while typing in the search field, or Enter | The question. For every item in the shown tree: ID, path, text, answer, note, and ticket summary. |
+| The first message in a chat | The message. For the item: its tree, path, ID, kind, text, answer, note, done mark, link IDs, and ticket text without mockups. For each linked item in the other tree: ID and text. |
 | A later message in the chat | The message. The conversation so far belongs to the same agent. |
 
-- **Ask AI** does not send mockups or the rest of a ticket.
+- The AI search does not send mockups or the rest of a ticket.
 - An agent in a chat can also read both trees, every ticket, and every mockup with its
   tools. Its provider receives what it reads.
 - A Codex agent can also read files on the daemon machine. Its provider receives what it
   reads. [Limits of helper and chat agents](#limits-of-helper-and-chat-agents) states more.
 
-Without **Ask AI** and the item chats, the plugin itself sends nothing. Any other agent
+Without the AI search and the item chats, the plugin itself sends nothing. Any other agent
 that reads the plan, with the tools or from the files, sends what it reads to its own
 provider.
 
 ## Limits of helper and chat agents
 
 The plugin blocks the provider's own tools with the settings below. It also gives Paseo a
-policy that denies every other tool. **Ask AI** gets no tools. A chat gets the three plan
+policy that denies every other tool. The AI search gets no tools. A chat gets the three plan
 tools.
 
 | Provider | Limit |
@@ -359,7 +373,7 @@ tools.
 
 If every mode of a provider runs tools without asking, the plugin refuses to use it.
 
-Each **Ask AI** starts one helper agent, and the plugin removes it when the search ends.
+Each AI search starts one helper agent, and the plugin removes it when the search ends.
 In Paseo 0.22.4, plugins cannot delete an agent. The plugin then stops and archives the
 helper, so its record, which includes the plan text, stays in Paseo. The plugin deletes
 the helper on a Paseo version that lets plugins do so. If the plugin stops during a search,
@@ -373,6 +387,6 @@ it removes the helper when a panel next reads a plan.
   instead.
 - The panel does not warn when a ticket is outdated because a related item changed.
 - The panel cannot edit the HTML of a mockup. Edit its file, or ask an agent.
-- **Ask AI** does not search the full text of tickets.
+- The AI search does not search the full text of tickets.
 - The item chats need a Paseo app that can show a chat in a plugin. An older app shows
   **Chat is not available**.

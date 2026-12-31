@@ -18,6 +18,7 @@ import {
   TouchContext,
 } from "./controls.tsx";
 import { ItemHeading, LastChange, WaitingReasons } from "./info-card.tsx";
+import { ItemChat, useUnsentMessages } from "./item-chat.tsx";
 import { PlanNotices } from "./plan-notices.tsx";
 import { TREE_NAMES } from "./rows.ts";
 import { TicketChanges, TicketSections } from "./ticket-view.tsx";
@@ -49,6 +50,7 @@ export function TicketPanel({
   const item = index?.get(params.id);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [isModified, setIsModified] = useState(false);
+  const unsent = useUnsentMessages();
   const lastPath = useRef<readonly Item[] | null>(null);
   useEffect(() => {
     if (index && item) lastPath.current = [...index.ancestorsOf(item.id), item];
@@ -75,56 +77,69 @@ export function TicketPanel({
   const absence = index && !item ? absenceOf(index, snapshot?.removals ?? [], lastPath.current) : null;
   return (
     <TouchContext.Provider value={layout.compact || layout.platform !== "web"}>
-      <ScrollView
-        style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ alignItems: "center", padding: layout.compact ? 12 : 16, paddingBottom: 32 }}
-      >
-        <View style={{ width: "100%", maxWidth: READING_WIDTH, gap: 12 }}>
-          <PlanNotices theme={theme} plans={plans} />
-          {index && item ? <TicketHeader key="header" theme={theme} index={index} item={item} plans={plans} /> : null}
-          {absence ? (
-            <AbsentItem key="absence" theme={theme} absence={absence} onRestore={(id) => plans.undo({ type: "removal", id })} />
-          ) : null}
-          {/* The editor stays when the item goes, so the text that the user typed is never lost. */}
-          {editing ? (
-            <TicketEditor
-              key="editor"
-              theme={theme}
-              base={editing.base}
-              current={item?.ticket}
-              onRebase={(base) => setEditing({ base })}
-              onSave={async (body) => {
-                const problem = await save(withBody(editing.base, body), editing.base);
-                if (problem === null) setEditing(null);
-                return problem;
-              }}
-              onDraft={(text) => setIsModified(text !== null)}
-              onCancel={() => setEditing(null)}
-            />
-          ) : index && item ? (
-            <TicketCard
-              key="ticket"
-              theme={theme}
-              item={item}
-              onEdit={() => setEditing({ base: item.ticket })}
-              onAsk={() => plans.ask(ticketRequest(params.tree, item))}
-              onRemove={() => save(null, item.ticket)}
-            />
-          ) : null}
-          {snapshot ? null : (
-            <EmptyState
-              key="error"
-              theme={theme}
-              icon="TriangleAlert"
-              title="The ticket did not load"
-              action={<Button theme={theme} icon="RotateCw" label="Try again" onPress={plans.retry} />}
-            >
-              {plans.error?.message ?? ""}
-            </EmptyState>
-          )}
-        </View>
-      </ScrollView>
+      <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+        <ScrollView
+          style={{ flex: 1 }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ alignItems: "center", padding: layout.compact ? 12 : 16, paddingBottom: 32 }}
+        >
+          <View style={{ width: "100%", maxWidth: READING_WIDTH, gap: 12 }}>
+            <PlanNotices theme={theme} plans={plans} />
+            {index && item ? <TicketHeader key="header" theme={theme} index={index} item={item} plans={plans} /> : null}
+            {absence ? (
+              <AbsentItem key="absence" theme={theme} absence={absence} onRestore={(id) => plans.undo({ type: "removal", id })} />
+            ) : null}
+            {/* The editor stays when the item goes, so the text that the user typed is never lost. */}
+            {editing ? (
+              <TicketEditor
+                key="editor"
+                theme={theme}
+                base={editing.base}
+                current={item?.ticket}
+                onRebase={(base) => setEditing({ base })}
+                onSave={async (body) => {
+                  const problem = await save(withBody(editing.base, body), editing.base);
+                  if (problem === null) setEditing(null);
+                  return problem;
+                }}
+                onDraft={(text) => setIsModified(text !== null)}
+                onCancel={() => setEditing(null)}
+              />
+            ) : index && item ? (
+              <TicketCard
+                key="ticket"
+                theme={theme}
+                item={item}
+                onEdit={() => setEditing({ base: item.ticket })}
+                onAsk={() => plans.ask(ticketRequest(params.tree, item))}
+                onRemove={() => save(null, item.ticket)}
+              />
+            ) : null}
+            {snapshot ? null : (
+              <EmptyState
+                key="error"
+                theme={theme}
+                icon="TriangleAlert"
+                title="The ticket did not load"
+                action={<Button theme={theme} icon="RotateCw" label="Try again" onPress={plans.retry} />}
+              >
+                {plans.error?.message ?? ""}
+              </EmptyState>
+            )}
+          </View>
+        </ScrollView>
+        {item ? (
+          <ItemChat
+            theme={theme}
+            workspaceId={workspaceId}
+            tree={params.tree}
+            item={item}
+            plans={plans}
+            unsent={unsent}
+            docked
+          />
+        ) : null}
+      </View>
     </TouchContext.Provider>
   );
 }

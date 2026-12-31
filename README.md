@@ -99,6 +99,7 @@ To try a change, install the checkout by its absolute path. After each edit, run
 | `client/map-layout.ts` | Computes the blocks of the map |
 | `client/tree-index.ts` | Answers questions about one tree, such as states and word matches |
 | `client/marks.ts` | Finds the items that the user has not looked at |
+| `client/matches.ts` | Joins the word matches and the matches of the model |
 | `client/attention.ts` | Decides whether the user looks at a changed item |
 | `client/use-app-in-front.ts` | Tells whether Paseo is on screen and has the focus |
 | `client/web.ts` | Holds all code that uses browser globals |

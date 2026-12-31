@@ -6,6 +6,10 @@ import { messageFor } from "./error-text.ts";
 import { useReadModel } from "./model-notice.tsx";
 
 const POLL_MS = 700;
+/** Each search starts an agent, so it waits until the user stops typing. */
+const TYPING_PAUSE_MS = 900;
+/** Shorter text rarely says what the user looks for. */
+const MIN_QUESTION_LENGTH = 3;
 
 interface SearchState {
   readonly status: "idle" | "needs-model" | "running" | "found" | "failed";
@@ -18,7 +22,10 @@ interface SearchState {
 export interface AiSearch extends SearchState {
   /** Replaces a search that still runs. */
   readonly ask: (question: string) => void;
-  readonly discard: () => void;
+  /** Replaces the search with one for this text, after the user stops typing. */
+  readonly askAfterTyping: (question: string) => void;
+  /** Ends a request for a model. Typing does not ask for one again. */
+  readonly declineModel: () => void;
 }
 
 const IDLE: SearchState = { status: "idle", question: "", matches: [], message: null };
@@ -26,22 +33,19 @@ const IDLE: SearchState = { status: "idle", question: "", matches: [], message: 
 export function useAiSearch(workspaceId: string, tree: TreeKind): AiSearch {
   const [state, setState] = useState(IDLE);
   const latest = useRef<symbol | null>(null);
+  const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const hasDeclinedModel = useRef(false);
   const readModel = useReadModel();
   const start = useRpc(startSearchRpc);
   const poll = useRpc(pollSearchRpc);
   const cancel = useRpc(cancelSearchRpc);
 
   const discard = () => {
+    clearTimeout(pause.current);
     latest.current = null;
     setState(IDLE);
   };
-  useEffect(
-    () => () => {
-      latest.current = null;
-      setState(IDLE);
-    },
-    [workspaceId, tree],
-  );
+  useEffect(() => discard, [workspaceId, tree]);
 
   const run = async (question: string, isLatest: () => boolean): Promise<SearchState | null> => {
     if ((await readModel()) === null) return { ...IDLE, status: "needs-model", question };
@@ -68,6 +72,7 @@ export function useAiSearch(workspaceId: string, tree: TreeKind): AiSearch {
   const ask = (input: string) => {
     const question = input.trim();
     if (question === "") return;
+    clearTimeout(pause.current);
     const search = Symbol(question);
     const isLatest = () => latest.current === search;
     latest.current = search;
@@ -84,5 +89,15 @@ export function useAiSearch(workspaceId: string, tree: TreeKind): AiSearch {
       });
   };
 
-  return { ...state, ask, discard };
+  const askAfterTyping = (input: string) => {
+    discard();
+    if (hasDeclinedModel.current || input.trim().length < MIN_QUESTION_LENGTH) return;
+    pause.current = setTimeout(() => ask(input), TYPING_PAUSE_MS);
+  };
+  const declineModel = () => {
+    hasDeclinedModel.current = true;
+    discard();
+  };
+
+  return { ...state, ask, askAfterTyping, declineModel };
 }

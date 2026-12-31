@@ -12,29 +12,16 @@ import {
   useControlHeight,
 } from "./controls.tsx";
 import type { Marks } from "./marks.ts";
+import type { Match } from "./matches.ts";
 import { ModelNotice } from "./model-notice.tsx";
-import { countOf, TREE_NAMES } from "./rows.ts";
+import { TREE_NAMES } from "./rows.ts";
 import { lookOf } from "./state-look.tsx";
 import type { TreeIndex } from "./tree-index.ts";
 import type { useAiSearch } from "./use-ai-search.ts";
 
 const FIRST_MATCHES = 5;
 
-export interface Match {
-  readonly itemId: string;
-  /** Why a model returned the item. Null for a word match. */
-  readonly reason: string | null;
-}
-
 type AiSearch = ReturnType<typeof useAiSearch>;
-
-/** The items that both the list and the map show for the current search. */
-export function matchesOf(index: TreeIndex, query: string, ai: AiSearch): readonly Match[] {
-  if (ai.status === "found") {
-    return ai.matches.filter(({ itemId }) => index.get(itemId) !== undefined);
-  }
-  return index.matching(query).map(({ id }) => ({ itemId: id, reason: null }));
-}
 
 export function SearchField({
   theme,
@@ -106,13 +93,6 @@ export function SearchField({
           </Pressable>
         )}
       </View>
-      <Button
-        theme={theme}
-        icon="Sparkles"
-        label="Ask AI"
-        disabled={query.trim() === "" || ai.status === "running"}
-        onPress={ask}
-      />
     </View>
   );
 }
@@ -138,76 +118,86 @@ export function SearchResults({
 }) {
   const [showingAll, setShowingAll] = useState(false);
   const { colors } = theme;
-  const shown = showingAll ? matches : matches.slice(0, FIRST_MATCHES);
+  const byWord = matches.filter(({ reason }) => reason === null);
+  const byMeaning = matches.filter(({ reason }) => reason !== null);
+  const shown = showingAll ? byWord : byWord.slice(0, FIRST_MATCHES);
+  const rowsOf = (group: readonly Match[]) =>
+    group.length === 0 ? null : (
+      <View style={{ marginHorizontal: -8, gap: 2 }}>
+        {group.map((match) => (
+          <MatchRow
+            key={match.itemId}
+            theme={theme}
+            index={index}
+            marks={marks}
+            match={match}
+            selected={match.itemId === selectedId}
+            onPress={() => onPick(match.itemId)}
+          />
+        ))}
+      </View>
+    );
+  const muted = { color: colors.foregroundMuted, fontSize: fontSize(theme, "base") };
+  const words = (
+    <CardSection
+      theme={theme}
+      first
+      title={byWord.length === 1 ? "1 word match" : `${byWord.length} word matches`}
+    >
+      {byWord.length === 0 ? <Text style={muted}>No item contains these words.</Text> : null}
+      {rowsOf(shown)}
+      {byWord.length > FIRST_MATCHES ? (
+        <View style={{ flexDirection: "row" }}>
+          <Button
+            theme={theme}
+            tone="quiet"
+            icon={showingAll ? "ChevronUp" : "ChevronDown"}
+            label={showingAll ? "Show fewer" : `Show all ${byWord.length}`}
+            expanded={showingAll}
+            onPress={() => setShowingAll(!showingAll)}
+          />
+        </View>
+      ) : null}
+    </CardSection>
+  );
   if (ai.status === "needs-model") {
     return (
-      <ModelNotice theme={theme} onChosen={() => ai.ask(query.trim())} onCancel={ai.discard} />
+      <>
+        <Card theme={theme} label="Search results">
+          {words}
+        </Card>
+        <ModelNotice theme={theme} onChosen={() => ai.ask(query)} onCancel={ai.declineModel} />
+      </>
     );
   }
-  const title =
-    ai.status === "found"
-      ? `AI found ${countOf(matches.length, "item")}`
-      : matches.length === 1
-        ? "1 word match"
-        : `${matches.length} word matches`;
   return (
     <Card theme={theme} label="Search results">
-      <CardSection theme={theme} first title={title}>
-        {ai.status === "running" ? (
-          <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <ActivityIndicator size="small" color={colors.foregroundMuted} />
-            <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: fontSize(theme, "base") }}>
-              {matches.length === 0
-                ? "The model reads the tree. This can take a minute."
-                : "The model reads the tree. The word matches stay here."}
-            </Text>
-          </View>
-        ) : null}
-        {ai.status === "failed" ? (
-          <Notice
-            theme={theme}
-            icon="TriangleAlert"
-            tone="danger"
-            action={<Button theme={theme} icon="RotateCw" label="Try again" onPress={() => ai.ask(ai.question)} />}
-          >
-            {ai.message ?? "The model did not answer."}
-          </Notice>
-        ) : null}
-        {matches.length === 0 && ai.status !== "running" && ai.status !== "failed" ? (
-          <Text style={{ color: colors.foregroundMuted, fontSize: fontSize(theme, "base") }}>
-            {ai.status === "found"
-              ? "The model found no item that fits. Describe it in other words."
-              : "No item contains these words. Press Ask AI to search by meaning."}
-          </Text>
-        ) : null}
-        {shown.length === 0 ? null : (
-          <View style={{ marginHorizontal: -8, gap: 2 }}>
-            {shown.map((match) => (
-              <MatchRow
-                key={match.itemId}
-                theme={theme}
-                index={index}
-                marks={marks}
-                match={match}
-                selected={match.itemId === selectedId}
-                onPress={() => onPick(match.itemId)}
-              />
-            ))}
-          </View>
-        )}
-        {matches.length > FIRST_MATCHES ? (
-          <View style={{ flexDirection: "row" }}>
-            <Button
+      {words}
+      {ai.status === "idle" ? null : (
+        <CardSection theme={theme} title="Found by AI">
+          {ai.status === "running" ? (
+            <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <ActivityIndicator size="small" color={colors.foregroundMuted} />
+              <Text style={{ ...muted, flex: 1 }}>The model reads the tree. This can take a minute.</Text>
+            </View>
+          ) : ai.status === "failed" ? (
+            <Notice
               theme={theme}
-              tone="quiet"
-              icon={showingAll ? "ChevronUp" : "ChevronDown"}
-              label={showingAll ? "Show fewer" : `Show all ${matches.length}`}
-              expanded={showingAll}
-              onPress={() => setShowingAll(!showingAll)}
-            />
-          </View>
-        ) : null}
-      </CardSection>
+              icon="TriangleAlert"
+              tone="danger"
+              action={<Button theme={theme} icon="RotateCw" label="Try again" onPress={() => ai.ask(ai.question)} />}
+            >
+              {ai.message ?? "The model did not answer."}
+            </Notice>
+          ) : byMeaning.length === 0 ? (
+            <Text style={muted}>
+              {byWord.length === 0 ? "No item fits. Describe it in other words." : "No other item fits."}
+            </Text>
+          ) : (
+            rowsOf(byMeaning)
+          )}
+        </CardSection>
+      )}
     </Card>
   );
 }

@@ -58,7 +58,8 @@ The top block of the map is the current section. Each row below it is one level
 deeper.
 
 - Press a block to select the item and read its card.
-- Press a selected section again, or choose **Zoom in**, to zoom into it.
+- Press a selected section again to zoom into it. The magnifying glass at the top of its card
+  does the same.
 - Press Escape or choose **Up one level** to zoom out. Choose **Top** to see the whole tree.
 - Press a block that shows only a number to reach items that are too narrow to draw.
 - Press an item under **Delivers** or **Built by** to go to it in the other tree.
@@ -66,19 +67,25 @@ deeper.
 ## Search the tree
 
 1. Type words in the search field. The panel lists the matches and outlines them in the map.
-2. If no word fits, describe the item, and choose **Ask AI** or press Enter.
+2. If no word fits, describe the item. When you stop typing, a model also searches by meaning.
 3. If the panel asks, choose a model of Claude, Codex, or OpenCode. The search then starts.
 4. Press a match to select it.
 
-**Ask AI** sends text from the whole shown tree to the provider of the model. The
+Its matches appear under **Found by AI**. To search without a model, choose **Cancel** when
+the panel asks for one.
+
+The AI search sends text from the whole shown tree to the provider of the model. The
 [reference](../reference/plan-trees.md#what-leaves-your-machine) lists what it sends.
 
-## Work out an item in a chat
+## Ask about an item, or change it, in its chat
 
-1. Select an item, and choose **Chat**.
-2. Describe what is unclear, and choose **Start chat**.
+1. Select an item. Its chat is below the card. An open ticket shows the same chat at the bottom.
+2. Type a question or a change, and press the send button.
 3. If the panel asks, choose a model of Claude, Codex, or OpenCode. The chat then starts.
-4. Answer the questions of the agent. It then updates both trees.
+4. If the agent asks something, answer it.
+
+The agent answers a question without a change to the plan. For a change, it updates the
+item, its ticket, and everything in both trees that the change affects.
 
 **Undo last change** takes back the last change that any agent made to the plan. The line
 beside it names the author. One reply can make several changes.
@@ -142,7 +149,8 @@ A ticket holds the full scope of an item, with mockups and diagrams.
 
 1. Select an item, and choose **Add ticket** or **View ticket**. The ticket opens in its own tab.
 2. Choose **Write ticket** or **Edit** to write it yourself.
-3. Choose **Ask in the open chat** to ask an agent for the ticket or more details.
+3. To let an agent write or change the ticket, use the chat at the bottom of the tab.
+4. To use another chat that is already open, choose **Ask in the open chat**.
 
 **Ask in the open chat** needs a focused chat, so keep the ticket in the Explorer
 beside it.

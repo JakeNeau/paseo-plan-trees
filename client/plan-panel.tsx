@@ -7,7 +7,7 @@ import {
 import { Icon, Loading, ScrollView } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, type RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, type ScrollView as NativeScrollView, Text, View } from "react-native";
-import type { Chat, Item, Snapshot, TreeKind } from "../shared/contract.ts";
+import type { Item, Snapshot, TreeKind } from "../shared/contract.ts";
 import { isTabShown, newlySeen } from "./attention.ts";
 import {
   Button,
@@ -21,18 +21,18 @@ import {
 } from "./controls.tsx";
 import { type Draft, DraftsContext, isSamePlace, obstacleTo, useDrafts } from "./drafts.ts";
 import { InfoCard, type InfoCardActions, TreeCard } from "./info-card.tsx";
-import { ItemChat } from "./item-chat.tsx";
+import { ItemChat, useUnsentMessages } from "./item-chat.tsx";
 import { ItemEditor, linkingSteps, NewItemEditor } from "./item-editor.tsx";
 import { ItemList } from "./item-list.tsx";
 import type { MapBlock } from "./map-layout.ts";
 import { marksOf, nextUnseen, type PerTree, type Place, unseenIds } from "./marks.ts";
+import { matchesOf } from "./matches.ts";
 import { NewPlanPlace } from "./new-plan-place.tsx";
 import { MapLegend, PlanMap } from "./plan-map.tsx";
 import { PlanNotices } from "./plan-notices.tsx";
 import { type TreeView, usePlanView } from "./plan-view.ts";
 import { TREE_NAMES } from "./rows.ts";
-import { matchesOf, SearchField, SearchResults } from "./search-box.tsx";
-import { lookOf } from "./state-look.tsx";
+import { SearchField, SearchResults } from "./search-box.tsx";
 import { indexTree, sectionAt, type TreeIndex } from "./tree-index.ts";
 import { TreeToggle } from "./tree-toggle.tsx";
 import { useAiSearch } from "./use-ai-search.ts";
@@ -91,7 +91,8 @@ function Plan({
 }) {
   const [view, setView] = usePlanView(tab);
   const [editing, setEditing] = useState<Place | null>(null);
-  const [chatting, setChatting] = useState<Place | null>(null);
+  const [isInChat, setIsInChat] = useState(false);
+  const unsent = useUnsentMessages();
   /** Outlines that a search did not make. */
   const [pointedAt, setPointedAt] = useState<{ tree: TreeKind; ids: readonly string[] } | null>(null);
   const [revealed, setRevealed] = useState<RevealTarget | null>(null);
@@ -131,7 +132,7 @@ function Plan({
   const selected = view[tree].selectedId === null ? undefined : index.get(view[tree].selectedId);
   const selectedId = selected?.id ?? null;
   const isSelected = (place: Place | null) => place?.tree === tree && place.itemId === selectedId;
-  const matches = useMemo(() => matchesOf(index, query, ai[tree]), [index, query, ai[tree]]);
+  const matches = useMemo(() => matchesOf(index, query, ai[tree].matches), [index, query, ai[tree].matches]);
   const searching = query.trim() !== "";
   const outlined = useMemo(
     () =>
@@ -182,7 +183,6 @@ function Plan({
     setHasSelected(true);
     setPointedAt(null);
     setEditing(null);
-    setChatting(null);
     setRevealed({ type: "card" });
   };
   const show = (next: TreeKind) => {
@@ -204,18 +204,19 @@ function Plan({
     setRevealed({ type: "row", id: block.ids[0] });
   };
   const search = (text: string) => {
-    ai[tree].discard();
+    ai[tree].askAfterTyping(text);
     setPointedAt(null);
     updateTree(tree, { query: text });
   };
 
-  const scope = useActionScope(ZOOMED_SCOPE, { active: sectionId !== null && !isSelected(chatting) });
+  // Escape belongs to the message box while the user writes
+  const scope = useActionScope(ZOOMED_SCOPE, { active: sectionId !== null && !isInChat });
   useActionHandler(ZOOM_OUT_ACTION, zoomOut, { scope });
 
   const next = nextUnseen(indexes, marks, { tree, itemId: selectedId });
   const place: Place = { tree, itemId: selectedId };
   const scroller = wide ? side : main;
-  const showsCard = hasSelected && !isSelected(chatting) && index.tree.problem === null;
+  const showsCard = hasSelected && index.tree.problem === null;
   const pending = useRef(new Set<string>());
   /** Marks what the user looks at, so a change that arrives while the user is away keeps its mark. */
   const markShown = () => {
@@ -240,7 +241,6 @@ function Plan({
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(markShown, [snapshot, tree, selectedId, showsCard, wide, appInFront, tabShown]);
-  const chat = selected && isSelected(chatting) ? selected : null;
   const actions: InfoCardActions = {
     undo: plans.undo,
     follow: (id) => goTo({ tree: tree === "what" ? "how" : "what", itemId: id }, { zoomAlways: false }),
@@ -250,7 +250,6 @@ function Plan({
       setEditing(isSelected(editing) ? null : place);
       if (!isSelected(editing)) setRevealed({ type: "editor" });
     },
-    openChat: () => setChatting(place),
   };
   const isEmpty = index.tree.items.length === 0;
 
@@ -378,25 +377,17 @@ function Plan({
       }}
     />
   );
-  const chatPane = chat ? (
-    <ChatPane
+  const chat = selected ? (
+    <ItemChat
       theme={theme}
-      index={index}
-      item={chat}
-      scrolls={chatAgentOf(plans.chats, tree, chat) === null}
-      onClose={() => setChatting(null)}
-    >
-      <ItemChat
-        key={`${tree}#${chat.id}`}
-        theme={theme}
-        workspaceId={workspaceId}
-        tree={tree}
-        item={chat}
-        agentId={chatAgentOf(plans.chats, tree, chat)}
-        batch={snapshot.batch}
-        onUndo={(id) => plans.undo({ type: "batch", id })}
-      />
-    </ChatPane>
+      workspaceId={workspaceId}
+      tree={tree}
+      item={selected}
+      plans={plans}
+      unsent={unsent}
+      docked={wide}
+      onFocusChange={setIsInChat}
+    />
   ) : null;
   const padding = wide ? 16 : 12;
 
@@ -437,29 +428,27 @@ function Plan({
           {isEmpty ? null : list}
         </RevealScroll>
         <View style={{ flex: 1, minWidth: 0, borderLeftWidth: 1, borderColor: theme.colors.border }}>
-          {chatPane ?? (
-            <RevealScroll view={side} onMove={markShown} style={{ flex: 1 }} padding={padding}>
-              {results}
-              {details}
-            </RevealScroll>
-          )}
+          <RevealScroll view={side} onMove={markShown} style={{ flex: 1 }} padding={padding}>
+            {results}
+            {details}
+          </RevealScroll>
+          {chat}
         </View>
       </View>
     ) : (
-      (chatPane ?? (
-        <RevealScroll view={main} onMove={markShown} style={{ flex: 1 }} padding={padding}>
-          {searchField}
-          {results}
-          {map}
-          {details}
-          {isEmpty ? null : list}
-        </RevealScroll>
-      ))
+      <RevealScroll view={main} onMove={markShown} style={{ flex: 1 }} padding={padding}>
+        {searchField}
+        {results}
+        {map}
+        {details}
+        {chat}
+        {isEmpty ? null : list}
+      </RevealScroll>
     );
 
   const showsTools = index.tree.problem === null && !isEmpty;
   const isOpen = (draft: Draft) =>
-    isSamePlace(draft, editing) && isSelected(draft) && !chat && obstacleTo(draft, indexes) === null;
+    isSamePlace(draft, editing) && isSelected(draft) && obstacleTo(draft, indexes) === null;
   const closedDrafts = drafts.all.filter((draft) => !isOpen(draft));
   return (
     <DraftsContext.Provider value={drafts}>
@@ -480,7 +469,7 @@ function Plan({
               {attention}
             </View>
           ) : null
-        ) : chat ? null : (
+        ) : (
           attention
         )}
         <PlanNotices theme={theme} plans={plans} />
@@ -548,10 +537,6 @@ function linksOf(indexes: PerTree<TreeIndex>, tree: TreeKind, item: Item): reado
   return linkingSteps(indexes, item.id)
     .filter((step) => step.what === item.id)
     .map(({ id }) => id);
-}
-
-function chatAgentOf(chats: readonly Chat[], tree: TreeKind, item: Item): string | null {
-  return chats.find((chat) => chat.tree === tree && chat.itemId === item.id)?.agentId ?? null;
 }
 
 function questionFor(tree: TreeKind, item: Item): string {
@@ -693,63 +678,6 @@ function Path({
         <Button theme={theme} icon="ArrowUp" label="Up one level" onPress={onZoomOut} />
         <Button theme={theme} icon="ChevronsUp" label="Top" onPress={() => onZoom(null)} />
       </View>
-    </View>
-  );
-}
-
-function ChatPane({
-  theme,
-  index,
-  item,
-  scrolls,
-  onClose,
-  children,
-}: {
-  theme: Theme;
-  index: TreeIndex;
-  item: Item;
-  /** Off once the conversation starts, because it scrolls itself. */
-  scrolls: boolean;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  const { colors } = theme;
-  const look = lookOf(theme, index.stateOf(item.id));
-  return (
-    <View style={{ flex: 1, minHeight: 0 }}>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingHorizontal: 8,
-          paddingVertical: 8,
-          borderBottomWidth: 1,
-          borderColor: colors.border,
-          backgroundColor: colors.surface1,
-        }}
-      >
-        <Button theme={theme} tone="quiet" icon="ArrowLeft" label="Close the chat" hideLabel onPress={onClose} />
-        <Icon name={look.icon} size={15} color={look.ink} />
-        <Text
-          accessibilityRole="header"
-          numberOfLines={1}
-          style={{ flex: 1, color: colors.foreground, fontSize: fontSize(theme, "base"), fontWeight: "600" }}
-        >
-          {item.text}
-        </Text>
-      </View>
-      {scrolls ? (
-        <ScrollView
-          style={{ flex: 1 }}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ flexGrow: 1, padding: 12 }}
-        >
-          {children}
-        </ScrollView>
-      ) : (
-        <View style={{ flex: 1, minHeight: 0, padding: 12 }}>{children}</View>
-      )}
     </View>
   );
 }

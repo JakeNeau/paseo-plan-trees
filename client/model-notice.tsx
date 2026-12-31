@@ -50,8 +50,8 @@ export function ModelNotice({
             Choose a model
           </Text>
           <Text style={{ color: colors.foregroundMuted, fontSize: fontSize(theme, "sm") }}>
-            AI search and the item chats send plan text to the provider of this model. You can change the
-            model later in the plugin settings.
+            The search sends the text of the shown tree to the provider of this model each time you stop typing.
+            The item chats send plan text to it too. You can change the model later in the plugin settings.
           </Text>
           <AccountNote theme={theme} />
         </View>

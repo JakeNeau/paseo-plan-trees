@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { absenceOf } from "../client/absence.ts";
 import { obstacleTo } from "../client/drafts.ts";
+import { matchesOf } from "../client/matches.ts";
 import { marksOf, nextUnseen, type Place, unseenIds } from "../client/marks.ts";
 import { indexTree, sectionAt, summaryOf } from "../client/tree-index.ts";
 import type { Change, Item, Removal, Snapshot, Tree } from "../shared/contract.ts";
@@ -260,4 +261,20 @@ test("a draft can continue only while its item is in a readable plan", () => {
   assert.equal(obstacleTo({ tree: "what", itemId: null }, indexes), null);
   assert.match(obstacleTo({ tree: "what", itemId: "sunday" }, indexes) ?? "", /no longer in the plan/);
   assert.match(obstacleTo({ tree: "how", itemId: null }, indexes) ?? "", /cannot be read/);
+});
+
+test("matches of the model follow the word matches, without items that match already or are gone", () => {
+  const index = indexTree(tree("what", [item("aa", { text: "Diets" }), item("bb", { text: "Allergies" })]));
+  const found = [
+    { itemId: "aa", reason: "It names diets." },
+    { itemId: "bb", reason: "An allergy limits a diet." },
+    { itemId: "zz", reason: "It was removed." },
+  ];
+
+  const matches = matchesOf(index, "diet", found);
+
+  assert.deepEqual(matches, [
+    { itemId: "aa", reason: null },
+    { itemId: "bb", reason: "An allergy limits a diet." },
+  ]);
 });
