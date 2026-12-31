@@ -7,7 +7,7 @@ import { changedLines } from "../client/diff.ts";
 import { rejectUnexplained } from "../server/proposals.ts";
 import { PlanStore } from "../server/store.ts";
 import type { Operation } from "../shared/contract.ts";
-import { isBrief, sectionsOf } from "../shared/ticket.ts";
+import { sectionsOf } from "../shared/ticket.ts";
 
 const TREE = "# Release\n\n- [ ] Storage ^aaaaaa\n- [ ] List ^bbbbbb\n";
 const BRIEF = "## Summary\nA list.\n\n## Background\nNone exists.\n\n## Effect\nOne screen.\n\n## Assumptions\nNone.";
@@ -16,15 +16,20 @@ async function release(tree = TREE) {
   const home = await mkdtemp(join(tmpdir(), "plan-tickets-"));
   const plans = join(home, "project", "plans");
   await mkdir(plans, { recursive: true });
-  await writeFile(join(plans, "release.how.md"), tree);
+  await writeFile(join(plans, "plan.how.md"), tree);
   const store = new PlanStore({ stateDirectory: join(home, "state"), home });
-  return { home, root: join(home, "project"), plans, store, folder: join(plans, "tickets/release.how/aaaaaa") };
+  return { home, root: join(home, "project"), plans, store, folder: join(plans, "tickets/plan.how/aaaaaa") };
+}
+
+async function undoChange(store: PlanStore, root: string, itemId: string): Promise<void> {
+  const { changes } = await store.snapshot(root);
+  await store.undo(root, { type: "change", id: changes.find((change) => change.itemId === itemId)!.id });
 }
 
 function revise(body: string, ticketBase?: string, mockups: { name: string; html: string }[] = []): Operation {
   return {
     type: "update",
-    file: "release.how.md",
+    tree: "how",
     id: "aaaaaa",
     changes: { ticket: { body, mockups } },
     ticketBase,
@@ -45,8 +50,8 @@ test("a ticket and its mockup are files beside the tree, and the tree file stays
 
   assert.equal(await readFile(join(folder, "ticket.md"), "utf8"), "Keep it.\n\n![List](list.html)\n");
   assert.equal(await readFile(join(folder, "list.html"), "utf8"), "<p>List</p>");
-  assert.equal(await readFile(join(plans, "release.how.md"), "utf8"), TREE);
-  const ticket = await store.ticket(root, "release.how.md", "aaaaaa");
+  assert.equal(await readFile(join(plans, "plan.how.md"), "utf8"), TREE);
+  const ticket = await store.ticket(root, "how", "aaaaaa");
   assert.equal(ticket?.body, "Keep it.\n\n![List](list.html)");
   assert.deepEqual(ticket?.mockups, [{ name: "list.html", html: "<p>List</p>" }]);
 });
@@ -55,26 +60,26 @@ test("rewording and moving an item keeps its ticket", async () => {
   const { root, store } = await release();
   await store.changeAsUser(root, revise("Keep it."));
 
-  await store.changeAsUser(root, { type: "update", file: "release.how.md", id: "aaaaaa", changes: { text: "Database" } });
-  await store.changeAsUser(root, { type: "move", file: "release.how.md", id: "aaaaaa", parentId: "bbbbbb", index: 0 });
+  await store.changeAsUser(root, { type: "update", tree: "how", id: "aaaaaa", changes: { text: "Database" } });
+  await store.changeAsUser(root, { type: "move", tree: "how", id: "aaaaaa", parentId: "bbbbbb", index: 0 });
 
-  assert.equal((await store.ticket(root, "release.how.md", "aaaaaa"))?.body, "Keep it.");
+  assert.equal((await store.ticket(root, "how", "aaaaaa"))?.body, "Keep it.");
 });
 
 test("removing an item removes the tickets of everything inside it", async () => {
   const { root, plans, store } = await release("# Release\n\n- [ ] App ^cccccc\n  - [ ] Storage ^aaaaaa\n");
   await store.changeAsUser(root, revise("Keep it."));
 
-  await store.changeAsUser(root, { type: "remove", file: "release.how.md", id: "cccccc" });
+  await store.changeAsUser(root, { type: "remove", tree: "how", id: "cccccc" });
 
-  assert.deepEqual(await readdir(join(plans, "tickets/release.how")), []);
+  assert.deepEqual(await readdir(join(plans, "tickets/plan.how")), []);
 });
 
 test("a mockup that a new ticket leaves out is deleted, and the user's own file stays", async () => {
   const { root, store, folder } = await release();
   await store.changeAsUser(root, revise("![List](list.html)", undefined, [{ name: "list.html", html: "<p>List</p>" }]));
   await writeFile(join(folder, "sketch.txt"), "mine");
-  const base = (await store.ticket(root, "release.how.md", "aaaaaa"))?.revision;
+  const base = (await store.ticket(root, "how", "aaaaaa"))?.revision;
 
   await store.changeAsUser(root, revise("No mockup.", base));
 
@@ -87,9 +92,24 @@ test("a mockup that is a symbolic link is not read", async () => {
   await writeFile(join(home, "outside.html"), "outside");
   await symlink(join(home, "outside.html"), join(folder, "list.html"));
 
-  const ticket = await store.ticket(root, "release.how.md", "aaaaaa");
+  const ticket = await store.ticket(root, "how", "aaaaaa");
 
   assert.deepEqual(ticket?.mockups, []);
+});
+
+test("an HTML file that the ticket does not link is not a mockup and is never changed", async () => {
+  const { root, store, folder } = await release();
+  await store.changeAsUser(root, revise("Keep it."));
+  await writeFile(join(folder, "mine.html"), "mine");
+  const ticket = await store.ticket(root, "how", "aaaaaa");
+  assert.deepEqual(ticket?.mockups, []);
+  const linking = revise("![Mine](mine.html)", ticket?.revision, [{ name: "mine.html", html: "agent" }]);
+  await assert.rejects(store.changeAsUser(root, linking), /mine.html already exists and does not belong to this plan/);
+
+  await store.changeAsUser(root, { type: "remove", tree: "how", id: "aaaaaa" });
+
+  assert.deepEqual(await readdir(folder), ["mine.html"]);
+  assert.equal(await readFile(join(folder, "mine.html"), "utf8"), "mine");
 });
 
 test("a link without its mockup and a mockup without its link are refused", async () => {
@@ -103,81 +123,76 @@ test("a link without its mockup and a mockup without its link are refused", asyn
 });
 
 // ------------
-// Suggestions
+// Changes by agents
 // ------------
 
-test("a suggested ticket writes no file until the user accepts it", async () => {
-  const { root, store, plans } = await release();
-  await store.changeAsAgent(root, "Planner", [revise("Suggested.")]);
-  const [suggestion] = (await store.snapshot(root)).suggestions;
-  assert.deepEqual(await readdir(plans), ["release.how.md"]);
+const PLANNER = { id: "agent-1", name: "Planner" };
 
-  await store.decide(root, suggestion.id, "accept");
-
-  const [item] = (await store.snapshot(root)).trees[0].items;
-  assert.equal(item.ticket?.body, "Suggested.");
-});
-
-test("a suggested revision no longer applies after the user edits the ticket", async () => {
+test("an agent's ticket applies at once, and the user can compare it with the earlier one", async () => {
   const { root, store } = await release();
   await store.changeAsUser(root, revise("First."));
-  const base = (await store.ticket(root, "release.how.md", "aaaaaa"))?.revision;
-  await store.changeAsAgent(root, "Planner", [revise("Agent's text.", base)]);
+  const base = (await store.ticket(root, "how", "aaaaaa"))?.revision;
 
+  await store.changeAsAgent(root, PLANNER, [revise("Second.", base)]);
+
+  const { changes } = await store.snapshot(root);
+  assert.equal((await store.ticket(root, "how", "aaaaaa"))?.body, "Second.");
+  assert.equal(changes[0].ticketBefore?.body, "First.");
+  assert.deepEqual(changes[0].summary, ["Ticket revised."]);
+});
+
+test("a revision of a ticket that changed since the agent read it is refused", async () => {
+  const { root, store } = await release();
+  await store.changeAsUser(root, revise("First."));
+  const base = (await store.ticket(root, "how", "aaaaaa"))?.revision;
   await store.changeAsUser(root, revise("User's text.", base));
 
-  const { suggestions } = await store.snapshot(root);
-  assert.match(suggestions[0].problem ?? "", /changed since this revision was written/);
-  await assert.rejects(store.decide(root, suggestions[0].id, "accept"), /changed since/);
-  assert.equal((await store.ticket(root, "release.how.md", "aaaaaa"))?.body, "User's text.");
+  await assert.rejects(store.changeAsAgent(root, PLANNER, [revise("Agent's text.", base)]), /changed since/);
+
+  assert.equal((await store.ticket(root, "how", "aaaaaa"))?.body, "User's text.");
 });
 
 test("an agent cannot replace a ticket without naming its revision", async () => {
   const { root, store } = await release();
   await store.changeAsUser(root, revise("First."));
 
-  await assert.rejects(store.changeAsAgent(root, "Planner", [revise("Blind.")]), /already has a ticket/);
+  await assert.rejects(store.changeAsAgent(root, PLANNER, [revise("Blind.")]), /already has a ticket/);
 });
 
-test("accepting a later revision also accepts the suggested revision that it builds on", async () => {
-  const { root, store } = await release();
-  await store.changeAsAgent(root, "Planner", [revise("First.")]);
-  const base = (await store.ticket(root, "release.how.md", "aaaaaa"))?.revision;
-  await store.changeAsAgent(root, "Planner", [revise("Second.", base)]);
-  const [, later] = (await store.snapshot(root)).suggestions;
+test("undoing a ticket revision brings back the earlier text and mockup", async () => {
+  const { root, store, folder } = await release();
+  await store.changeAsUser(root, revise("![List](list.html)", undefined, [{ name: "list.html", html: "<p>List</p>" }]));
+  const base = (await store.ticket(root, "how", "aaaaaa"))?.revision;
+  await store.changeAsAgent(root, PLANNER, [revise("No mockup.", base)]);
 
-  await store.decide(root, later.id, "accept");
+  await undoChange(store, root, "aaaaaa");
 
-  assert.equal((await store.ticket(root, "release.how.md", "aaaaaa"))?.body, "Second.");
-  assert.deepEqual((await store.snapshot(root)).suggestions, []);
+  assert.equal(await readFile(join(folder, "ticket.md"), "utf8"), "![List](list.html)\n");
+  assert.equal(await readFile(join(folder, "list.html"), "utf8"), "<p>List</p>");
 });
 
-test("a revision that restores earlier text can still be accepted", async () => {
-  const { root, store } = await release();
-  await store.changeAsUser(root, revise("First."));
-  const first = (await store.ticket(root, "release.how.md", "aaaaaa"))?.revision;
-  await store.changeAsAgent(root, "Planner", [revise("Second.", first)]);
-  const second = (await store.ticket(root, "release.how.md", "aaaaaa"))?.revision;
-  await store.changeAsAgent(root, "Planner", [revise("First.", second)]);
-  const [, restoring] = (await store.snapshot(root)).suggestions;
+test("restoring a removed section brings back its contents, ticket, mockup, place, and links", async () => {
+  const tree = `# Release
 
-  await store.decide(root, restoring.id, "accept");
+- [ ] Before ^bbbbbb
+- [ ] App ^cccccc
+  - [ ] Storage ^aaaaaa
+    waits: ^bbbbbb
+- [ ] After ^dddddd
+  waits: ^bbbbbb, ^aaaaaa
+`;
+  const { root, plans, store, folder } = await release(tree);
+  await store.changeAsUser(root, revise("![List](list.html)", undefined, [{ name: "list.html", html: "<p>List</p>" }]));
+  await store.changeAsAgent(root, PLANNER, [{ type: "remove", tree: "how", id: "cccccc", reason: "Not needed." }]);
+  assert.deepEqual(await readdir(join(plans, "tickets/plan.how")), []);
+  const [removal] = (await store.snapshot(root)).removals;
 
-  assert.equal((await store.ticket(root, "release.how.md", "aaaaaa"))?.body, "First.");
-});
+  await store.undo(root, { type: "removal", id: removal.id });
 
-test("editing a suggested ticket while accepting it writes the edited text", async () => {
-  const { root, store } = await release();
-  await store.changeAsAgent(root, "Planner", [
-    revise("Text\n\n![List](list.html)", undefined, [{ name: "list.html", html: "<p>List</p>" }]),
-  ]);
-  const [suggestion] = (await store.snapshot(root)).suggestions;
-
-  await store.decide(root, suggestion.id, "accept", "Without a mockup.");
-
-  const ticket = await store.ticket(root, "release.how.md", "aaaaaa");
-  assert.equal(ticket?.body, "Without a mockup.");
-  assert.deepEqual(ticket?.mockups, []);
+  assert.equal(await readFile(join(plans, "plan.how.md"), "utf8"), tree);
+  assert.equal(await readFile(join(folder, "ticket.md"), "utf8"), "![List](list.html)\n");
+  assert.equal(await readFile(join(folder, "list.html"), "utf8"), "<p>List</p>");
+  assert.deepEqual((await store.snapshot(root)).removals, []);
 });
 
 // ------------
@@ -186,7 +201,7 @@ test("editing a suggested ticket while accepting it writes the edited text", asy
 
 function addition(body?: string): Operation {
   const ticket = body === undefined ? undefined : { body, mockups: [] };
-  return { type: "add", file: "release.how.md", id: "cccccc", parentId: null, kind: "step", text: "List", ticket };
+  return { type: "add", tree: "how", id: "cccccc", parentId: null, kind: "step", text: "List", ticket };
 }
 
 test("a new item needs a ticket with every brief section", () => {
@@ -204,12 +219,16 @@ test("a long brief is refused, and long details or diagrams are not", () => {
 });
 
 test("a change needs a reason, and reporting a step done does not", () => {
-  const removal: Operation = { type: "remove", file: "release.how.md", id: "aaaaaa" };
+  const removal: Operation = { type: "remove", tree: "how", id: "aaaaaa" };
 
   assert.throws(() => rejectUnexplained(removal), /Give a reason/);
   assert.doesNotThrow(() => rejectUnexplained({ ...removal, reason: "Another step covers it." }));
   assert.doesNotThrow(() =>
-    rejectUnexplained({ type: "update", file: "release.how.md", id: "aaaaaa", changes: { done: true } }),
+    rejectUnexplained({ type: "update", tree: "how", id: "aaaaaa", changes: { done: true } }),
+  );
+  assert.throws(
+    () => rejectUnexplained({ type: "update", tree: "how", id: "aaaaaa", changes: { done: true, text: "Skip" } }),
+    /Give a reason/,
   );
 });
 
@@ -231,14 +250,6 @@ test("a heading or a mockup link inside a code block is only text", () => {
       ],
     },
   ]);
-});
-
-test("the brief includes any section with a mockup or a diagram", () => {
-  const body = "## Summary\nA\n\n## Scope\nB\n\n## Approach\n```mermaid\nflowchart LR\n```\n\n## Mockup\n![List](list.html)";
-
-  const brief = sectionsOf(body).filter(isBrief).map(({ heading }) => heading);
-
-  assert.deepEqual(brief, ["Summary", "Approach", "Mockup"]);
 });
 
 test("a comparison shows the changed lines below their heading", () => {

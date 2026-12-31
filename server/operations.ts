@@ -1,24 +1,79 @@
-import type { Item, Operation } from "../shared/contract.ts";
+import type { Item, Operation, TreeKind } from "../shared/contract.ts";
 import type { Ticket, TicketDraft } from "../shared/ticket.ts";
-import { type Document, withDerivedCompletion } from "./markdown.ts";
+import { type Document, treeFile, withDerivedCompletion, withPlainLineBreaks } from "./markdown.ts";
 import { mockupProblem, toTicket } from "./tickets.ts";
 
-export type Documents = ReadonlyMap<string, Document>;
+/** Leaves out a tree that cannot be read. */
+export type Documents = ReadonlyMap<TreeKind, Document>;
 
 /** A change that the project cannot accept. The message is for the user or the agent. */
 export class RejectedChange extends Error {}
 
 export function applyOperation(documents: Documents, operation: Operation): Documents {
-  const document = documents.get(operation.file);
-  if (!document) throw new RejectedChange(`Cannot read ${operation.file}.`);
-  const items = withDerivedCompletion(changedItems(document, operation));
-  const changed = { ...document, items };
-  const next = new Map(documents).set(operation.file, changed);
-  if (document.kind === "how") {
-    rejectBrokenLinks(document, changed, next);
-    rejectCircularWaits(changed);
+  const document = requireDocument(documents, operation.tree);
+  const items = changedItems(document, operation);
+  const changed = new Map(documents).set(operation.tree, { ...document, items });
+  if (operation.type !== "remove") return validated(documents, changed);
+  const removedIds = new Set(branchOf(document.items, operation.id).map((item) => item.id));
+  return validated(documents, withoutLinksTo(changed, operation.tree, removedIds));
+}
+
+/** Completes the derived fields of a change. Rejects it when it breaks a link or makes steps wait in a circle. */
+export function validated(before: Documents, after: Documents): Documents {
+  const next = new Map(
+    [...after].map(([tree, document]): [TreeKind, Document] => [
+      tree,
+      document === before.get(tree)
+        ? document
+        : { ...document, items: withDerivedCompletion(document.items) },
+    ]),
+  );
+  const how = next.get("how");
+  if (how && how !== before.get("how")) {
+    rejectBrokenLinks(before.get("how"), how, next.get("what"));
+    if (hasNewDependency(before.get("how"), how)) rejectCircularWaits(how);
   }
   return next;
+}
+
+/** Only a new wait or a new container can close a circle, and the full check is slow in a large tree. */
+function hasNewDependency(before: Document | undefined, how: Document): boolean {
+  const previous = new Map(before?.items.map((item) => [item.id, item]));
+  return how.items.some((step) => {
+    const earlier = previous.get(step.id);
+    return earlier
+      ? earlier.parentId !== step.parentId || step.waits.some((id) => !earlier.waits.includes(id))
+      : step.waits.length > 0;
+  });
+}
+
+export function withoutLinksTo(
+  documents: Documents,
+  tree: TreeKind,
+  removedIds: ReadonlySet<string>,
+): Documents {
+  // Links that stay in an unreadable file would later point to nothing.
+  const how = requireDocument(documents, "how");
+  const isLinked = (item: Item) =>
+    tree === "what"
+      ? item.what !== null && removedIds.has(item.what)
+      : item.waits.some((id) => removedIds.has(id));
+  if (!how.items.some(isLinked)) return documents;
+  const items = how.items.map((item) => {
+    if (!isLinked(item)) return item;
+    return tree === "what"
+      ? { ...item, what: null }
+      : { ...item, waits: item.waits.filter((id) => !removedIds.has(id)) };
+  });
+  return new Map(documents).set("how", { ...how, items });
+}
+
+export function requireDocument(documents: Documents, tree: TreeKind): Document {
+  const document = documents.get(tree);
+  if (!document) {
+    throw new RejectedChange(`Cannot read ${treeFile(tree)}. Correct that file before you change the plan.`);
+  }
+  return document;
 }
 
 function changedItems(document: Document, operation: Operation): readonly Item[] {
@@ -45,9 +100,9 @@ function added(document: Document, operation: Extract<Operation, { type: "add" }
     kind: operation.kind,
     text: singleLine(operation.text),
     answer: "",
-    note: operation.note?.trim() ?? "",
+    note: multiLine(operation.note ?? ""),
     done: false,
-    whats: [],
+    what: null,
     waits: [],
     ticket: operation.ticket ? checkedTicket(operation.ticket) : null,
   };
@@ -58,8 +113,8 @@ function updated(document: Document, operation: Extract<Operation, { type: "upda
   const current = requireItem(document.items, operation.id);
   const { changes } = operation;
   if (changes.kind !== undefined) rejectWrongKind(document, changes.kind);
-  if (document.kind === "what" && (changes.done ?? changes.whats ?? changes.waits) !== undefined) {
-    throw new RejectedChange("Only a step can be done, wait, or link a What tree.");
+  if (document.kind === "what" && (changes.done ?? changes.what ?? changes.waits) !== undefined) {
+    throw new RejectedChange("Only a step can be done, wait, or link a What item.");
   }
   if (changes.done !== undefined && document.items.some((item) => item.parentId === current.id)) {
     throw new RejectedChange(`“${current.text}” is done when all its smaller steps are done.`);
@@ -81,8 +136,7 @@ function updated(document: Document, operation: Extract<Operation, { type: "upda
     text: changes.text === undefined ? current.text : singleLine(changes.text),
     // An answer belongs to its question, so it goes when the item becomes something else.
     answer: kind === "question" ? collapsed(changes.answer ?? current.answer) : "",
-    note: (changes.note ?? current.note).trim(),
-    whats: [...new Set(changes.whats ?? current.whats)],
+    note: changes.note === undefined ? current.note : multiLine(changes.note),
     waits: [...new Set(changes.waits ?? current.waits)],
     ticket:
       changes.ticket === undefined
@@ -115,12 +169,10 @@ function checkedTicket(draft: TicketDraft): Ticket {
 function removed(document: Document, id: string): Item[] {
   const branch = branchOf(document.items, requireItem(document.items, id).id);
   const removedIds = new Set(branch.map((item) => item.id));
-  return document.items
-    .filter((item) => !removedIds.has(item.id))
-    .map((item) => ({ ...item, waits: item.waits.filter((wait) => !removedIds.has(wait)) }));
+  return document.items.filter((item) => !removedIds.has(item.id));
 }
 
-function inserted(
+export function inserted(
   items: readonly Item[],
   branch: readonly Item[],
   parentId: string | null,
@@ -164,20 +216,14 @@ function rejectWrongKind(document: Document, kind: Item["kind"]): void {
 }
 
 /** Only new links count, so a link that broke outside the plugin does not block other changes. */
-function rejectBrokenLinks(before: Document, after: Document, documents: Documents): void {
-  const previous = new Map(before.items.map((item) => [item.id, item]));
-  const stepIds = new Set(after.items.map((item) => item.id));
-  for (const step of after.items) {
-    const newWhats = step.whats.filter((file) => !previous.get(step.id)?.whats.includes(file));
-    for (const file of newWhats) {
-      if (documents.get(file)?.kind !== "what") throw new RejectedChange(`${file} is not a What tree.`);
-      const owner = [...documents.values()]
-        .flatMap((document) => document.items.map((item) => ({ document, item })))
-        .find(({ document, item }) => item.whats.includes(file) && !(document === after && item.id === step.id));
-      if (owner) {
-        throw new RejectedChange(
-          `${file} already belongs to “${owner.item.text}” in “${owner.document.title}”. Unlink it there first.`,
-        );
+function rejectBrokenLinks(before: Document | undefined, how: Document, what: Document | undefined): void {
+  const previous = new Map(before?.items.map((item) => [item.id, item]));
+  const stepIds = new Set(how.items.map((item) => item.id));
+  for (const step of how.items) {
+    if (step.what !== null && step.what !== previous.get(step.id)?.what) {
+      if (!what) throw new RejectedChange(`Cannot read ${treeFile("what")}, so no step can link its items.`);
+      if (!what.items.some((item) => item.id === step.what)) {
+        throw new RejectedChange(`No item in the What tree has the ID ${step.what}.`);
       }
     }
     const newWaits = step.waits.filter((id) => !previous.get(step.id)?.waits.includes(id));
@@ -192,13 +238,14 @@ function rejectBrokenLinks(before: Document, after: Document, documents: Documen
  */
 function rejectCircularWaits(how: Document): void {
   const steps = new Map(how.items.map((item) => [item.id, item]));
+  const smallerSteps = new Map<string, Item[]>(how.items.map((item) => [item.id, []]));
+  for (const item of how.items) if (item.parentId !== null) smallerSteps.get(item.parentId)!.push(item);
   const needs = (event: string): string[] => {
     const [phase, id] = event.split(":");
     const step = steps.get(id);
     if (!step) return [];
     if (phase === "finish") {
-      const children = how.items.filter((item) => item.parentId === id);
-      return [`start:${id}`, ...children.map((child) => `finish:${child.id}`)];
+      return [`start:${id}`, ...smallerSteps.get(id)!.map((child) => `finish:${child.id}`)];
     }
     return [
       ...(step.parentId === null ? [] : [`start:${step.parentId}`]),
@@ -222,13 +269,19 @@ function rejectCircularWaits(how: Document): void {
   how.items.forEach((item) => visit(`finish:${item.id}`));
 }
 
-export function singleLine(text: string): string {
-  // A leading “[x] ” would read back as the item's marker.
-  const line = collapsed(text).replace(/^(\[.\] )+/, "");
-  if (line === "") throw new RejectedChange("An item needs text.");
+function singleLine(text: string): string {
+  // A leading “[x]” would read back as the item's marker.
+  const line = collapsed(text).replace(/^(\[.\]( |$))+/u, "");
+  if (line === "") throw new RejectedChange("An item needs text besides a marker such as “[?]”.");
   return line;
 }
 
 function collapsed(text: string): string {
   return text.replace(/\s+/g, " ").trim();
+}
+
+function multiLine(text: string): string {
+  const lines = withPlainLineBreaks(text).split("\n");
+  // The file format does not keep spaces at the end of a line.
+  return lines.map((line) => line.trimEnd()).join("\n").trim();
 }

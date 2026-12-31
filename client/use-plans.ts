@@ -1,25 +1,41 @@
 import { useComposers, useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { changeRpc, decideRpc, type Operation, readRpc, type Snapshot } from "../shared/contract.ts";
+import {
+  changeRpc,
+  markSeenRpc,
+  type Operation,
+  readRpc,
+  type Snapshot,
+  undoRpc,
+  type UndoTarget,
+} from "../shared/contract.ts";
+import { messageFor } from "./error-text.ts";
+import type { SeenIds } from "./marks.ts";
 
 const REFRESH_MS = 2_000;
+const NOT_READ = "The app could not read the plan from the host.";
+const NOT_SAVED = "The change could not be saved. Try again.";
 
 interface Versioned {
   readonly version: string;
   readonly snapshot: Snapshot;
 }
 
-export type Decide = (suggestionId: string, decision: "accept" | "reject", text?: string) => void;
+type Request = () => Promise<{ refusal?: string | null }>;
 
 export interface Plans {
   /** Undefined until the first read. */
   readonly snapshot: Snapshot | undefined;
+  /** Why the last read failed. The snapshot is then out of date. */
   readonly error: Error | null;
-  /** Shows a refusal or an error to the user, then reads the plans again. */
-  readonly run: (request: () => Promise<{ refusal?: string | null } | void>) => void;
+  readonly retry: () => void;
   readonly change: (operation: Operation) => void;
-  readonly decide: Decide;
+  /** Resolves with the reason when the plan did not change, and reports it nowhere else. */
+  readonly save: (operation: Operation) => Promise<string | null>;
+  readonly undo: (target: UndoTarget) => void;
+  /** Resolves with false when the marks stay. */
+  readonly markSeen: (ids: SeenIds) => Promise<boolean>;
   /** Puts text in the focused chat's message box for the user to review. */
   readonly ask: (message: string) => void;
 }
@@ -30,28 +46,43 @@ export function usePlans(workspaceId: string): Plans {
   const [focusedComposer] = useComposers({ focused: true });
   const read = useRpc(readRpc);
   const change = useRpc(changeRpc);
-  const decide = useRpc(decideRpc);
+  const undo = useRpc(undoRpc);
+  const markSeen = useRpc(markSeenRpc);
 
   const queryKey = ["plan-trees", workspaceId];
   const plans = useQuery({
     queryKey,
     queryFn: async (): Promise<Versioned> => {
       const previous = queries.getQueryData<Versioned>(queryKey);
-      const { version, snapshot } = await read({ workspaceId, known: previous?.version });
+      const { version, snapshot } = await read({ workspaceId, known: previous?.version }).catch((error) => {
+        throw new Error(messageFor(error, NOT_READ));
+      });
       return snapshot === null ? previous! : { version, snapshot };
     },
     refetchInterval: REFRESH_MS,
+    // the host can be this machine, which needs no internet connection
+    networkMode: "always",
   });
   const mutation = useMutation({
     // Changes to one file must reach the daemon in the order that the user made them.
     scope: { id: `plan-trees-${workspaceId}` },
-    mutationFn: (request: Parameters<Plans["run"]>[0]) => request(),
-    onSuccess: (outcome) => {
-      if (outcome?.refusal) toast.error(outcome.refusal);
+    networkMode: "always",
+    mutationFn: async (request: Request): Promise<string | null> => {
+      try {
+        return (await request()).refusal ?? null;
+      } catch (error) {
+        return messageFor(error, NOT_SAVED);
+      }
     },
-    onError: (error) => toast.error(error.message),
     onSettled: () => queries.invalidateQueries({ queryKey }),
   });
+
+  const send = (request: Request) => mutation.mutateAsync(request);
+  const sendOrToast = async (request: Request): Promise<boolean> => {
+    const problem = await send(request);
+    if (problem !== null) toast.error(problem);
+    return problem === null;
+  };
 
   const insert = async (message: string) => {
     if (!focusedComposer) {
@@ -64,12 +95,15 @@ export function usePlans(workspaceId: string): Plans {
   return {
     snapshot: plans.data?.snapshot,
     error: plans.error,
-    run: (request) => mutation.mutate(request),
-    change: (operation) => mutation.mutate(() => change({ workspaceId, operation })),
-    decide: (suggestionId, decision, text) =>
-      mutation.mutate(() => decide({ workspaceId, suggestionId, decision, text })),
+    retry: () => void plans.refetch(),
+    change: (operation) => void sendOrToast(() => change({ workspaceId, operation })),
+    save: (operation) => send(() => change({ workspaceId, operation })),
+    undo: (target) => void sendOrToast(() => undo({ workspaceId, target })),
+    markSeen: (ids) => sendOrToast(() => markSeen({ workspaceId, ...ids })),
     ask: (message) => {
-      insert(message).catch((error: Error) => toast.error(error.message));
+      insert(message).catch((error) =>
+        toast.error(messageFor(error, "The text did not reach the message box. Try again.")),
+      );
     },
   };
 }

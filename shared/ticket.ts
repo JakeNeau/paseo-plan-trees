@@ -77,15 +77,6 @@ export function sectionsOf(body: string): Section[] {
   return sections.filter((section) => section.heading !== null || section.blocks.length > 0);
 }
 
-/** A mockup or a diagram is always part of what the user judges first. */
-export function isBrief(section: Section): boolean {
-  return (
-    section.heading === null ||
-    BRIEF_HEADINGS.some((heading) => heading === section.heading) ||
-    section.blocks.some((block) => block.type === "mockup" || /^ {0,3}(`{3,}|~{3,}) *mermaid/m.test(block.text))
-  );
-}
-
 export function linkedMockups(body: string): string[] {
   const names = sectionsOf(body).flatMap(({ blocks }) =>
     blocks.flatMap((block) => (block.type === "mockup" ? [block.name] : [])),

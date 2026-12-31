@@ -1,5 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { PlanPanel } from "./client/plan-panel.tsx";
+import { PlanPanel, ZOOM_OUT_ACTION, ZOOMED_SCOPE } from "./client/plan-panel.tsx";
+import { SettingsScreen } from "./client/settings-screen.tsx";
 import { TicketPanel, ticketParams } from "./client/ticket-panel.tsx";
 
 export default function contribute(client: PluginClientContext) {
@@ -18,9 +19,22 @@ export default function contribute(client: PluginClientContext) {
     locations: ["workspace", "explorer"],
     minWidth: 360,
     params: ticketParams,
-    identity: ({ file, id }) => `${file}#${id}`,
+    identity: ({ tree, id }) => `${tree}#${id}`,
     Component: TicketPanel,
   });
+  client.addSettingsScreen({
+    id: "ai",
+    title: "Plan Trees",
+    icon: "ListTree",
+    Component: SettingsScreen,
+  });
+  client.addAction({
+    id: ZOOM_OUT_ACTION,
+    title: "Go up one level in the plan",
+    icon: "ArrowUp",
+    context: "workspace",
+  });
+  client.addKeybinding({ action: ZOOM_OUT_ACTION, combo: "Escape", when: { scope: ZOOMED_SCOPE } });
   client.addCommandCenterItem({
     id: "open-plan",
     title: "Open plan",

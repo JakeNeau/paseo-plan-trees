@@ -1,12 +1,15 @@
 # Plan Trees
 
 Plan Trees is a [Paseo](https://paseo.sh) plugin. You and your agents work out
-what you want, and how to build it, in linked trees. The trees are Markdown
+what you want, and how to build it, in two linked trees. The trees are Markdown
 files in your project.
 
 - [Plan with trees](docs/how-to/plan-with-trees.md) shows how to use the panel.
 - [Trees, files, and agent access](docs/reference/plan-trees.md) states the exact
-  rules.
+  rules, including what the plugin sends to a model provider.
+
+If you used a version with several trees,
+[move your items by hand](docs/how-to/plan-with-trees.md#move-items-from-an-older-version).
 
 ## Install
 
@@ -51,7 +54,7 @@ and use the source.
 
 ## Develop
 
-`nix develop` supplies Node.js. Without Nix, use Node.js 22.6 or later.
+`nix develop` supplies Node.js. Without Nix, use Node.js 22.13 or later.
 
 ```sh
 npm ci --ignore-scripts
@@ -67,17 +70,44 @@ To try a change, install the checkout by its absolute path. After each edit, run
 
 | Path | Responsibility |
 |---|---|
-| `shared/contract.ts` | Schemas and RPC contracts |
-| `server/markdown.ts` | Reads and writes tree files |
+| `shared/contract.ts` | Schemas and RPC contracts of the plan |
 | `shared/ticket.ts` | Ticket schemas, and how a ticket divides into sections |
+| `shared/ai.ts` | RPC contracts of the AI search and the item chats |
+| `shared/settings.ts` | The model setting, and which providers it allows |
+| `server/markdown.ts` | Reads and writes tree files |
 | `server/tickets.ts` | Reads, checks, and writes ticket files |
-| `server/proposals.ts` | States what an agent must explain |
-| `server/operations.ts` | Applies one validated change to a project |
-| `server/status.ts` | Computes step states and settled What trees |
-| `server/suggestions.ts` | Applies the approval rule, accepts, and rejects |
+| `server/files.ts` | Reads, caches, and writes single files, and creates IDs |
+| `server/transaction.ts` | Changes several files together, and completes or undoes an interrupted change |
+| `server/lock.ts` | Lets only one process change a plan at a time |
+| `server/notices.ts` | Finds, dismisses, and deletes the kept files behind the notices |
+| `server/node-sqlite.d.ts` | Declares the part of `node:sqlite` that the lock uses |
+| `server/operations.ts` | Applies one validated change to the trees |
+| `server/proposals.ts` | States what an agent must explain, and which steps it cannot finish |
+| `server/status.ts` | Computes step states and open questions |
+| `server/history.ts` | Records changes by agents, marks, removed items, and chats |
+| `server/reversal.ts` | Computes what Undo restores, or why it cannot |
+| `server/summary.ts` | Describes a change in sentences |
 | `server/store.ts` | Finds `plans/`, serializes writes, and keeps private state |
-| `server/tools.ts` | Defines the agent tools |
-| `client/` | Draws the panel |
+| `server/tools.ts` | Defines the agent tools and the instruction for agents |
+| `server/ai-search.ts` | Runs the AI search, and limits the agents that the plugin starts |
+| `server/chat.ts` | Starts, archives, and restores the item chats |
+| `client/plan-panel.tsx` | Draws the Plan panel from the map, card, list, search, and chat |
+| `client/map-layout.ts` | Computes the blocks of the map |
+| `client/tree-index.ts` | Answers questions about one tree, such as states and word matches |
+| `client/marks.ts` | Finds the items that the user has not looked at |
+| `client/attention.ts` | Decides whether the user looks at a changed item |
+| `client/use-app-in-front.ts` | Tells whether Paseo is on screen and has the focus |
+| `client/web.ts` | Holds all code that uses browser globals |
+| `client/drafts.ts` | Keeps text that the user has not saved |
+| `client/plan-notices.tsx` | Draws the messages about the whole plan |
+| `client/absence.ts` | Finds out why a ticket's item is not in the tree |
+| `client/error-text.ts` | Decides which error messages the user sees |
+| `client/ticket-panel.tsx` | Draws the Ticket tab |
+| `client/settings-screen.tsx` | Draws the model setting |
+| Other files in `client/` | Draw or support the parts of these screens |
+| `tests/recovery.test.ts` | Tests interrupted changes, damaged files, and how long records stay |
+| `tests/other-process.ts` | Runs a second process for the lock tests |
+| Other files in `tests/` | Test the trees, tickets, store, AI features, map, marks, and client text |
 
 ## License
 

@@ -2,11 +2,8 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { ticketDraftSchema, ticketSchema } from "./ticket.ts";
 
-export const FREE_EDIT_MINUTES = [15, 60, 240] as const;
-
 export const treeKindSchema = z.enum(["what", "how"]);
 export const itemKindSchema = z.enum(["want", "question", "excluded", "step"]);
-export const fileSchema = z.string().regex(/^[a-z0-9][a-z0-9-]*\.(what|how)\.md$/);
 export const itemIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{1,39}$/);
 
 export const itemSchema = z.object({
@@ -18,12 +15,13 @@ export const itemSchema = z.object({
   answer: z.string(),
   note: z.string(),
   done: z.boolean(),
-  whats: z.array(fileSchema),
+  /** The What item that a step delivers. Always null in the What tree. */
+  what: itemIdSchema.nullable(),
   waits: z.array(itemIdSchema),
   ticket: ticketSchema.nullable(),
 });
 
-/** Why the change is needed, for the user who decides on it. */
+/** Why the change is needed, for the user who looks at it later. */
 const reasonSchema = z.string().optional();
 
 const changesSchema = z
@@ -33,7 +31,7 @@ const changesSchema = z
     answer: z.string(),
     note: z.string(),
     done: z.boolean(),
-    whats: z.array(fileSchema),
+    what: itemIdSchema.nullable(),
     waits: z.array(itemIdSchema),
     /** Replaces the whole ticket. Null removes it. */
     ticket: ticketDraftSchema.nullable(),
@@ -43,7 +41,7 @@ const changesSchema = z
 export const operationSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("add"),
-    file: fileSchema,
+    tree: treeKindSchema,
     id: itemIdSchema,
     parentId: itemIdSchema.nullable(),
     /** Position among the siblings. The end when omitted. */
@@ -55,7 +53,7 @@ export const operationSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("update"),
-    file: fileSchema,
+    tree: treeKindSchema,
     id: itemIdSchema,
     changes: changesSchema,
     /** The revision that a new ticket replaces. Omitted when the item has no ticket. */
@@ -64,13 +62,13 @@ export const operationSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("move"),
-    file: fileSchema,
+    tree: treeKindSchema,
     id: itemIdSchema,
     parentId: itemIdSchema.nullable(),
     index: z.number().int().nonnegative(),
     reason: reasonSchema,
   }),
-  z.object({ type: z.literal("remove"), file: fileSchema, id: itemIdSchema, reason: reasonSchema }),
+  z.object({ type: z.literal("remove"), tree: treeKindSchema, id: itemIdSchema, reason: reasonSchema }),
 ]);
 
 export const stepStatusSchema = z.object({
@@ -79,31 +77,80 @@ export const stepStatusSchema = z.object({
 });
 
 const treeSchema = z.object({
-  file: fileSchema,
   kind: treeKindSchema,
   title: z.string(),
+  /** Markdown between the title and the first item. */
+  intro: z.string(),
   items: z.array(itemSchema),
   openQuestions: z.number(),
-  settled: z.boolean(),
-  /** Keyed by item ID. Empty for a What tree. */
+  /** Keyed by item ID. Empty for the What tree. */
   steps: z.record(z.string(), stepStatusSchema),
   /** Why the file cannot be read. The tree has no items then. */
   problem: z.string().nullable(),
 });
 
-export const suggestionSchema = z.object({
+/** The last change to an item that the user did not make, or that broke a link of the item. */
+export const changeSchema = z.object({
+  /** Differs after each further change, so a request can name exactly what the user saw. */
   id: z.string(),
-  operation: operationSchema,
+  tree: treeKindSchema,
+  itemId: itemIdSchema,
+  /** False until the user selects the item. */
+  seen: z.boolean(),
+  added: z.boolean(),
+  /** What changed, in sentences for the user, such as `Moved from “Meal planner”.` */
+  summary: z.array(z.string()),
+  reasons: z.array(z.string()),
   author: z.string(),
-  createdAt: z.string(),
+  changedAt: z.string(),
+  /** The ticket that the user last saw, when the change revised it. */
+  ticketBefore: ticketSchema.nullable().optional(),
+  /** Why Undo is not possible, in a sentence for the user. Null when it is possible. */
+  undoProblem: z.string().nullable(),
+});
+
+/** An item that an agent removed, with everything inside it. */
+export const removalSchema = z.object({
+  id: z.string(),
+  tree: treeKindSchema,
+  /** The nearest remaining container. Null for the top of the tree. */
+  parentId: itemIdSchema.nullable(),
+  text: z.string(),
+  /** How many items were inside it. */
+  inside: z.number(),
+  reason: z.string(),
+  author: z.string(),
+  removedAt: z.string(),
+  /** False until the user selects the container. */
+  seen: z.boolean(),
+});
+
+/** The changes that one tool call of an agent applied together. */
+export const batchSchema = z.object({
+  id: z.string(),
+  agentId: z.string(),
+  /** How many items it added, changed, or removed. */
+  count: z.number(),
+  canUndo: z.boolean(),
+});
+
+export const chatSchema = z.object({
+  tree: treeKindSchema,
+  itemId: itemIdSchema,
+  agentId: z.string(),
 });
 
 const snapshotSchema = z.object({
   folder: z.string(),
-  trees: z.array(treeSchema),
-  /** `problem` says why the suggestion no longer applies. */
-  suggestions: z.array(suggestionSchema.extend({ problem: z.string().nullable() })),
-  freeEditUntil: z.string().nullable(),
+  what: treeSchema,
+  how: treeSchema,
+  changes: z.array(changeSchema),
+  removals: z.array(removalSchema),
+  /** The latest batch of each agent. */
+  batches: z.array(batchSchema),
+  chats: z.array(chatSchema),
+  /** A problem that the user should know about, such as lost change records. */
+  notice: z.string().nullable(),
 });
 
 const workspace = { workspaceId: z.string() };
@@ -119,37 +166,30 @@ export const readRpc = defineRpc({
   output: z.object({ version: z.string(), snapshot: snapshotSchema.nullable() }),
 });
 
-export const createTreeRpc = defineRpc({
-  name: "plan.create-tree",
-  input: z.object({ ...workspace, kind: treeKindSchema, title: z.string().trim().min(1) }),
-  output: z.object({ file: fileSchema }),
-});
-
 export const changeRpc = defineRpc({
   name: "plan.change",
   input: z.object({ ...workspace, operation: operationSchema }),
   output: outcomeSchema,
 });
 
-export const decideRpc = defineRpc({
-  name: "plan.decide",
-  input: z.object({
-    ...workspace,
-    suggestionId: z.string(),
-    decision: z.enum(["accept", "reject"]),
-    /** Replaces the suggested wording before acceptance. */
-    text: z.string().optional(),
-  }),
-  output: outcomeSchema,
+/** Names what the user saw, so a change that arrived meanwhile keeps its mark. */
+export const markSeenRpc = defineRpc({
+  name: "plan.mark-seen",
+  input: z.object({ ...workspace, changeIds: z.array(z.string()), removalIds: z.array(z.string()) }),
+  output: z.object({}),
 });
 
-export const allowFreeEditsRpc = defineRpc({
-  name: "plan.allow-free-edits",
+export const undoRpc = defineRpc({
+  name: "plan.undo",
   input: z.object({
     ...workspace,
-    minutes: z.union([z.literal(0), ...FREE_EDIT_MINUTES.map((minutes) => z.literal(minutes))]),
+    target: z.discriminatedUnion("type", [
+      z.object({ type: z.literal("change"), id: z.string() }),
+      z.object({ type: z.literal("removal"), id: z.string() }),
+      z.object({ type: z.literal("batch"), id: z.string() }),
+    ]),
   }),
-  output: z.object({}),
+  output: outcomeSchema,
 });
 
 export type TreeKind = z.infer<typeof treeKindSchema>;
@@ -158,5 +198,9 @@ export type Item = z.infer<typeof itemSchema>;
 export type Operation = z.infer<typeof operationSchema>;
 export type StepStatus = z.infer<typeof stepStatusSchema>;
 export type Tree = z.infer<typeof treeSchema>;
-export type Suggestion = z.infer<typeof suggestionSchema>;
+export type Change = z.infer<typeof changeSchema>;
+export type Removal = z.infer<typeof removalSchema>;
+export type Batch = z.infer<typeof batchSchema>;
+export type Chat = z.infer<typeof chatSchema>;
+export type UndoTarget = z.infer<typeof undoRpc.input>["target"];
 export type Snapshot = z.infer<typeof snapshotSchema>;

@@ -1,7 +1,10 @@
 # Plan with trees in Paseo
 
-Use the Plan panel to work out what you want, and then how to build it. A What
-tree holds wants and questions. A How tree holds build steps.
+Use the Plan panel to work out what you want, and then how to build it. The What
+tree holds wants and questions. The How tree holds build steps.
+
+If you used a version with several trees, first
+[move your items](#move-items-from-an-older-version).
 
 ## Open the panel
 
@@ -13,67 +16,182 @@ To keep a chat beside the plan, open the Explorer with `Ctrl+E`. Then choose
 
 ## Work out what you want
 
-1. Choose **New What tree**, and name the feature.
-2. Choose **Add item**, and type a want. An item that ends with `?` becomes a
-   question.
-3. Select an item to add items inside it, change its kind, or move it.
-4. Select a question, and choose **Answer** when you know the answer.
+1. Choose **What I want** at the top of the panel.
+2. Choose **Add the first item**, or **Add item** in a tree that has items.
+3. Type a want, and choose **Add**. An item that ends with `?` becomes a question.
+4. To add smaller items, select an item, and choose **Edit** > **Add an item inside**.
+5. When you know the answer to a question, select it, and choose **Edit** > **Answer**.
 
-**Ask in chat** puts the question in the focused chat's message box. The agent
-suggests its findings as a note.
+**Edit** also changes the wording, the note, the kind, and the place of an item.
 
-The tree is settled when no question is open.
+**Delete** removes an item, everything inside it, and every ticket in it. The panel
+cannot restore what you delete yourself, so commit `plans/` first if you may need it.
 
 ## Work out how to build it
 
-1. Choose **New How tree**, and add the steps.
-2. Select a step, and choose **Link What tree** for each feature that it delivers.
-3. Choose **Waits for** when a step needs another step first.
+1. Choose **How to build it**.
+2. Choose **Add the first step** or **Add step**, and add the steps.
+3. Select a step, and choose **Edit** > **Delivers** to link the What item that it delivers.
+4. Choose **Edit** > **Waits for** when a step needs other steps first.
 
-| Marker | State | Meaning |
+| Icon | State | Meaning |
 |---|---|---|
-| Circle | Ready | You can start the step. |
-| Hourglass | Waiting | Another step is unfinished, or a linked What tree is not settled. Select the step to see the reason. |
-| Check | Done | The step is complete. |
+| Circle with a play sign | Ready | You can start the step. |
+| Hourglass | Waiting | The step must wait. Select it to see the reason. |
+| Circle with a check | Done | The step is complete. |
 
-Press the marker of an innermost step to mark it done. A step with smaller steps
-is done when all of them are.
+In the list, press the icon of an innermost step to mark it done. A step with
+smaller steps is done when all of them are.
+
+## Find your way in the map
+
+The top block of the map is the current section. Each row below it is one level
+deeper.
+
+- Press a block to select the item and read its card.
+- Press a selected section again, or choose **Zoom in**, to zoom into it.
+- Press Escape or choose **Up one level** to zoom out. Choose **Top** to see the whole tree.
+- Press a block that shows only a number to reach items that are too narrow to draw.
+- Press an item under **Delivers** or **Built by** to go to it in the other tree.
+
+## Search the tree
+
+1. Type words in the search field. The panel lists the matches and outlines them in the map.
+2. If no word fits, describe the item, and choose **Ask AI** or press Enter.
+3. If the panel asks, choose a model of Claude, Codex, or OpenCode. The search then starts.
+4. Press a match to select it.
+
+**Ask AI** sends text from the whole shown tree to the provider of the model. The
+[reference](../reference/plan-trees.md#what-leaves-your-machine) lists what it sends.
+
+## Work out an item in a chat
+
+1. Select an item, and choose **Chat**.
+2. Describe what is unclear, and choose **Start chat**.
+3. If the panel asks, choose a model of Claude, Codex, or OpenCode. The chat then starts.
+4. Answer the questions of the agent. It then updates both trees.
+
+**Undo all** takes back the last change in the chat. One reply can make several changes.
+
+To use a chat that is already open instead, keep the panel in the Explorer beside
+it. Select a question, and choose **Edit** > **Ask in the open chat**. This puts a
+message in the message box of the chat, and you decide whether to send it.
+
+## Change the model
+
+1. Open Settings > Plugins > Plan Trees in Paseo.
+2. Under **AI model**, choose a model.
+
+A chat that already started keeps its model. You cannot choose a model that the plugin
+cannot limit to the plan tools. The list states this under the name of the provider.
+
+You need no API key. The plugin uses the account that the provider already uses in Paseo.
+If `ANTHROPIC_API_KEY` is set for the Paseo daemon, Claude uses that key instead of your
+subscription.
+
+## Look at what agents changed
+
+Changes by agents apply at once. A dot marks an item that an agent added or changed.
+A ring marks an item that contains such items.
+
+1. Choose **Show next** to go to the next marked item. The dot goes away while its card is in sight.
+2. Read **Last change** on the card. It states what changed and why.
+3. If you disagree, choose **Undo this change**.
+4. If an agent removed something, choose **Restore** under **Removed from here**.
+
+**Mark all as looked at** removes every dot in both trees.
+
+A change keeps its dot while you work in another tab or another app. If you leave the
+computer with Paseo in front, the panel counts the open card as looked at.
+
+The panel does not mark an edit that someone makes directly in a file. Use version
+control to review those edits.
+
+## Recover from a problem
+
+- **Not saved:** the panel could not save your text and states why. Your text stays in the
+  editor, so correct the problem and save again.
+- **You have unsaved text:** you closed an editor before you saved. Choose **Continue** to
+  go back to the text, or **Discard** to drop it. Closing the panel loses the text.
+- **The ticket changed while you edited it:** choose **Replace it with my text** to
+  overwrite the other change, or copy your text and choose **Discard**.
+- **The plan may be out of date:** the panel cannot reach the plan. It tries again every
+  two seconds.
+- **Another Paseo process is still changing this plan:** wait a moment, and try again.
+- **A change to the plan was interrupted:** Paseo stopped during a change, and someone edited
+  a plan file before the plugin could repair it. The edit stays. Check both trees. The message
+  names a file with the earlier content, so you can copy back what you miss.
+- **The plan file cannot be read:** correct the line that the message names. If the plan file
+  is a link, make sure that its target exists.
+- **The marks, Undo records, and chats of this plan were lost:** the history file was
+  damaged. The trees and tickets are not affected. The message names the old file.
 
 ## Describe an item in a ticket
 
 A ticket holds the full scope of an item, with mockups and diagrams.
 
-1. Select an item, and choose **Add ticket** or **Ticket**.
+1. Select an item, and choose **Add ticket** or **View ticket**. The ticket opens in its own tab.
 2. Choose **Write ticket** or **Edit** to write it yourself.
-3. Choose **Ask in chat** to let an agent suggest the ticket or more details.
+3. Choose **Ask in the open chat** to ask an agent for the ticket or more details.
 
-The ticket opens in its own tab. **Ask in chat** needs a focused chat, so keep the
-ticket in the Explorer beside it.
-
-## Decide on suggestions
-
-Agents suggest changes, which appear in the tree with a dashed border. Accept,
-edit, or reject each one. An agent can mark a ready step done without approval.
-
-Each new item explains itself in a brief: what it is, why it comes up, what accepting
-it changes, and what the agent assumed. Choose **Full ticket** to read the details.
-A revision of a ticket shows its changes. Choose **Full ticket with this change** to
-read the result.
-
-To skip approval for a while, choose **Let agents edit freely** and a duration.
-**Stop** ends the permission early.
-
-This rule guides agents but does not contain them. An agent with file access can
-still edit the Markdown files.
+**Ask in the open chat** needs a focused chat, so keep the ticket in the Explorer
+beside it.
 
 ## Edit the files
 
-The trees are Markdown files in the project's `plans/` folder. Commit them with the
-project. A checkout under `repos/` uses the `plans/` folder of its project root.
+The What tree is `plans/plan.what.md`, and the How tree is `plans/plan.how.md`.
+Commit the `plans/` folder with the project. A checkout under `repos/` uses the
+`plans/` folder of its project root.
 
-Keep each `^id` when you edit a file by hand, because links use it. The panel names
-the line when it cannot read a file, and leaves that file unchanged.
+Keep each `^id` when you edit a file by hand, because links and tickets use it. The
+panel names the problem when it cannot read a file, and leaves that file unchanged.
 
 To delete a tree, delete its file and its folder in `plans/tickets/`.
 
 The [reference](../reference/plan-trees.md) describes the file format.
+
+## Move items from an older version
+
+Older versions kept several trees, such as `meals.what.md` and `release.how.md`. The
+plugin now reads only `plan.what.md` and `plan.how.md`. It ignores the other tree
+files and leaves them unchanged, so their items do not appear until you move them.
+
+The plugin discards suggestions that were still open in the older version. You cannot
+recover them in the panel.
+
+1. Commit or copy the `plans/` folder.
+2. Create `plans/plan.what.md` with the first line `# What I want`, unless it exists.
+3. Create `plans/plan.how.md` with the first line `# How to build it`, unless it exists.
+4. In `plan.what.md`, add one want for each old What tree, such as `- Plan meals ^meals`.
+5. Copy the items of that tree below the want, and indent every line by two more spaces.
+6. Copy the items of the old How trees into `plan.how.md` in the same way.
+7. In `plan.how.md`, replace each file name after `what:` with the ID of an item.
+8. Make sure that no ID occurs twice in one file.
+9. Move each ticket folder, as described below.
+10. Open the panel. If it names a problem in a file, correct that line.
+
+A link must name an item. For example, a step that delivered the whole meals tree now
+links the want from step 4:
+
+```diff
+ - [ ] Check for diet conflicts ^s1t2u3
+-  what: meals.what.md
++  what: ^meals
+   waits: ^p7q8r9
+```
+
+A step can link only one item. If a step linked several trees, link an item that
+contains them all, or divide the step. The panel cannot read a file that contains an old
+link or a second link.
+
+If you change an ID, also change the `waits:` lines that name it and the name of its
+ticket folder.
+
+Ticket folders keep their ID but move to the folder of the new tree:
+
+| Old folder | New folder |
+|---|---|
+| `plans/tickets/meals.what/a1b2c3/` | `plans/tickets/plan.what/a1b2c3/` |
+| `plans/tickets/release.how/s1t2u3/` | `plans/tickets/plan.how/s1t2u3/` |
+
+After you check the result in the panel, you can delete the old files.

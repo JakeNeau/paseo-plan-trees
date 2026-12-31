@@ -1,178 +1,355 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { ScrollView } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState } from "react";
+import { Loading, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { z } from "zod";
-import type { Item, Tree } from "../shared/contract.ts";
-import { withBody } from "../shared/ticket.ts";
-import { Button, fontSize, Message, TextEditor, type Theme } from "./controls.tsx";
-import { describeChange, KIND_NAMES } from "./rows.ts";
-import { SuggestionCard } from "./suggestion-card.tsx";
-import { FullTicket } from "./ticket-view.tsx";
+import { type Item, treeKindSchema } from "../shared/contract.ts";
+import { type TicketDraft, ticketDraftSchema, withBody } from "../shared/ticket.ts";
+import { type Absence, absenceOf } from "./absence.ts";
+import {
+  Button,
+  Card,
+  CardSection,
+  EmptyState,
+  fontSize,
+  Notice,
+  TextEditor,
+  type Theme,
+  TouchContext,
+} from "./controls.tsx";
+import { ItemHeading, LastChange, WaitingReasons } from "./info-card.tsx";
+import { PlanNotices } from "./plan-notices.tsx";
+import { TREE_NAMES } from "./rows.ts";
+import { TicketChanges, TicketSections } from "./ticket-view.tsx";
+import { indexTree, type TreeIndex } from "./tree-index.ts";
 import { type Plans, usePlans } from "./use-plans.ts";
 
-export const ticketParams = z.object({ file: z.string(), id: z.string() });
+export const ticketParams = z.object({ tree: treeKindSchema, id: z.string() });
 
 const NEW_TICKET = "## Summary\n\n\n## Background\n\n\n## Effect\n\n\n## Assumptions\n\n";
+const READING_WIDTH = 760;
+const LONGEST_TICKET = ticketDraftSchema.shape.body.maxLength ?? undefined;
+
+// The ticket that the user started from, so a change made meanwhile is not overwritten.
+interface Editing {
+  readonly base: Item["ticket"];
+}
 
 export function TicketPanel({
   theme,
+  layout,
   workspaceId,
   params,
   tab,
 }: PluginWorkspacePanelProps<z.infer<typeof ticketParams>>) {
   const plans = usePlans(workspaceId);
-  const { colors } = theme;
-  const tree = plans.snapshot?.trees.find(({ file }) => file === params.file);
-  const item = tree?.items.find(({ id }) => id === params.id);
-  const { setTitle } = tab;
+  const { snapshot } = plans;
+  const tree = snapshot?.[params.tree];
+  const index = useMemo(() => (tree ? indexTree(tree) : null), [tree]);
+  const item = index?.get(params.id);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [isModified, setIsModified] = useState(false);
+  const lastPath = useRef<readonly Item[] | null>(null);
+  useEffect(() => {
+    if (index && item) lastPath.current = [...index.ancestorsOf(item.id), item];
+  }, [index, item]);
+  const { setModified, setTitle } = tab;
   const title = item?.text ?? null;
-  useEffect(() => setTitle(title), [setTitle, title]);
+  useEffect(() => {
+    if (title !== null) setTitle(title);
+  }, [setTitle, title]);
+  useEffect(() => {
+    setModified(isModified);
+    return () => setModified(false);
+  }, [isModified, setModified]);
 
+  if (!index && !plans.error) return <Loading />;
+  const save = (ticket: TicketDraft | null, base: Item["ticket"]) =>
+    plans.save({
+      type: "update",
+      tree: params.tree,
+      id: params.id,
+      changes: { ticket },
+      ticketBase: base?.revision,
+    });
+  const absence = index && !item ? absenceOf(index, snapshot?.removals ?? [], lastPath.current) : null;
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.surface0 }}
-      contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 12 }}
-    >
-      {tree && item ? (
-        <TicketOf theme={theme} tree={tree} item={item} plans={plans} />
-      ) : (
-        <Message theme={theme} color={plans.error ? colors.statusDanger : colors.foregroundMuted}>
-          {plans.error?.message ??
-            (plans.snapshot ? "This item is no longer in the plan." : "Reading the ticket…")}
-        </Message>
-      )}
-    </ScrollView>
+    <TouchContext.Provider value={layout.compact || layout.platform !== "web"}>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ alignItems: "center", padding: layout.compact ? 12 : 16, paddingBottom: 32 }}
+      >
+        <View style={{ width: "100%", maxWidth: READING_WIDTH, gap: 12 }}>
+          <PlanNotices theme={theme} plans={plans} />
+          {index && item ? <TicketHeader key="header" theme={theme} index={index} item={item} plans={plans} /> : null}
+          {absence ? (
+            <AbsentItem key="absence" theme={theme} absence={absence} onRestore={(id) => plans.undo({ type: "removal", id })} />
+          ) : null}
+          {/* The editor stays when the item goes, so the text that the user typed is never lost. */}
+          {editing ? (
+            <TicketEditor
+              key="editor"
+              theme={theme}
+              base={editing.base}
+              current={item?.ticket}
+              onRebase={(base) => setEditing({ base })}
+              onSave={async (body) => {
+                const problem = await save(withBody(editing.base, body), editing.base);
+                if (problem === null) setEditing(null);
+                return problem;
+              }}
+              onDraft={(text) => setIsModified(text !== null)}
+              onCancel={() => setEditing(null)}
+            />
+          ) : index && item ? (
+            <TicketCard
+              key="ticket"
+              theme={theme}
+              item={item}
+              onEdit={() => setEditing({ base: item.ticket })}
+              onAsk={() => plans.ask(ticketRequest(params.tree, item))}
+              onRemove={() => save(null, item.ticket)}
+            />
+          ) : null}
+          {snapshot ? null : (
+            <EmptyState
+              key="error"
+              theme={theme}
+              icon="TriangleAlert"
+              title="The ticket did not load"
+              action={<Button theme={theme} icon="RotateCw" label="Try again" onPress={plans.retry} />}
+            >
+              {plans.error?.message ?? ""}
+            </EmptyState>
+          )}
+        </View>
+      </ScrollView>
+    </TouchContext.Provider>
   );
 }
 
-function TicketOf({
+function TicketHeader({ theme, index, item, plans }: { theme: Theme; index: TreeIndex; item: Item; plans: Plans }) {
+  const { kind } = index.tree;
+  const change = plans.snapshot?.changes.find((other) => other.tree === kind && other.itemId === item.id);
+  const place = [TREE_NAMES[kind], ...index.ancestorsOf(item.id).map(({ text }) => text)].join(" › ");
+  return (
+    <Card theme={theme} label="Item">
+      <CardSection theme={theme} first>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: fontSize(theme, "sm") }}>{place}</Text>
+        <ItemHeading theme={theme} index={index} item={item} />
+        <WaitingReasons theme={theme} index={index} item={item} />
+      </CardSection>
+      {change?.ticketBefore === undefined ? null : (
+        <LastChange theme={theme} change={change} onUndo={() => plans.undo({ type: "change", id: change.id })}>
+          <TicketChanges theme={theme} before={change.ticketBefore} after={item.ticket} />
+        </LastChange>
+      )}
+    </Card>
+  );
+}
+
+function AbsentItem({
   theme,
-  tree,
-  item,
-  plans,
+  absence,
+  onRestore,
 }: {
   theme: Theme;
-  tree: Tree;
-  item: Item;
-  plans: Plans;
+  absence: Absence;
+  onRestore: (removalId: string) => void;
 }) {
-  // The revision that the user started from, so a change made meanwhile is not overwritten.
-  const [editing, setEditing] = useState<{ readonly base: Item["ticket"] } | null>(null);
-  const [confirmingRemoval, setConfirmingRemoval] = useState(false);
-  const { colors } = theme;
-  const { ticket } = item;
-  const small = { color: colors.foregroundMuted, fontSize: fontSize(theme, "sm") };
-  const step = tree.steps[item.id];
-  const suggestions = (plans.snapshot?.suggestions ?? []).filter(
-    ({ operation }) =>
-      operation.file === tree.file && operation.type !== "add" && operation.id === item.id,
-  );
-  const place = [tree.title, ...ancestorsOf(tree, item).map(({ text }) => text)].join(" › ");
-
-  return (
-    <>
-      <View style={{ gap: 4 }}>
-        <Text style={small}>{place}</Text>
-        <Text
-          accessibilityRole="header"
-          style={{ color: colors.foreground, fontSize: fontSize(theme, "lg"), fontWeight: "600" }}
-        >
-          {item.text}
-        </Text>
-        <Text style={small}>{[KIND_NAMES[item.kind], ...(step ? [step.state] : [])].join(", ")}</Text>
-        {item.answer === "" ? null : (
-          <Text style={{ color: colors.statusSuccess, fontSize: fontSize(theme, "base") }}>{item.answer}</Text>
-        )}
-        {(step?.reasons ?? []).map((reason) => (
-          <Text key={reason} style={{ ...small, color: colors.statusWarning }}>
-            {reason}
-          </Text>
-        ))}
-      </View>
-      {suggestions.map((suggestion) => (
-        <SuggestionCard
-          key={suggestion.id}
+  if (absence.type === "unreadable") {
+    return (
+      <Card theme={theme}>
+        <CardSection theme={theme} first>
+          <Notice theme={theme} icon="TriangleAlert" tone="danger" title="The plan file cannot be read">
+            {`The ticket returns when someone corrects the file. ${absence.problem}`}
+          </Notice>
+        </CardSection>
+      </Card>
+    );
+  }
+  if (absence.type === "removed") {
+    const { removal, isInside } = absence;
+    return (
+      <Card theme={theme}>
+        <EmptyState
           theme={theme}
-          suggestion={suggestion}
-          description={describeChange(suggestion.operation, tree, plans.snapshot?.trees ?? [])}
-          current={ticket}
-          onDecide={plans.decide}
-        />
-      ))}
-      {editing ? (
+          icon="FileX"
+          title={`${removal.author} removed this item`}
+          action={
+            <Button
+              theme={theme}
+              tone="primary"
+              icon="ArchiveRestore"
+              label="Restore"
+              onPress={() => onRestore(removal.id)}
+            />
+          }
+        >
+          {[...(isInside ? [`It was inside “${removal.text}”, which is gone too.`] : []), removal.reason].join(" ")}
+        </EmptyState>
+      </Card>
+    );
+  }
+  return (
+    <Card theme={theme}>
+      <EmptyState theme={theme} icon="FileX" title="This item is not in the plan">
+        {absence.type === "deleted"
+          ? "It was deleted, and no agent removal is on record for it. You cannot restore it here."
+          : "If an agent removed it, you can restore it from the card of the item that contained it."}
+      </EmptyState>
+    </Card>
+  );
+}
+
+function TicketEditor({
+  theme,
+  base,
+  current,
+  onRebase,
+  onSave,
+  onDraft,
+  onCancel,
+}: {
+  theme: Theme;
+  base: Item["ticket"];
+  /** Undefined while the plan does not contain the item. */
+  current: Item["ticket"] | undefined;
+  onRebase: (base: Item["ticket"]) => void;
+  onSave: (body: string) => Promise<string | null>;
+  onDraft: (text: string | null) => void;
+  onCancel: () => void;
+}) {
+  const isRevised = current !== undefined && current?.revision !== base?.revision;
+  const obstacle =
+    current === undefined ? (
+      <Notice theme={theme} icon="TriangleAlert" tone="warning">
+        You cannot save while the item is missing. Your text stays here, so you can copy it.
+      </Notice>
+    ) : isRevised ? (
+      <Notice
+        theme={theme}
+        icon="TriangleAlert"
+        tone="warning"
+        title="The ticket changed while you edited it"
+        action={<Button theme={theme} label="Replace it with my text" onPress={() => onRebase(current)} />}
+      >
+        Your text does not contain that change. Choose whether your text replaces it.
+      </Notice>
+    ) : null;
+  return (
+    <Card theme={theme} label="Ticket">
+      <CardSection theme={theme} first title="Ticket in Markdown">
         <TextEditor
           theme={theme}
           label="Ticket in Markdown"
-          initial={editing.base?.body ?? NEW_TICKET}
+          initial={base?.body ?? NEW_TICKET}
           multiline
-          onSave={(body) => {
-            plans.change({
-              type: "update",
-              file: tree.file,
-              id: item.id,
-              changes: { ticket: withBody(editing.base, body) },
-              ticketBase: editing.base?.revision,
-            });
-            setEditing(null);
-          }}
-          onCancel={() => setEditing(null)}
+          minHeight={360}
+          limit={LONGEST_TICKET}
+          obstacle={obstacle}
+          onSave={onSave}
+          onDraft={onDraft}
+          onCancel={onCancel}
         />
-      ) : (
-        <>
-          {ticket === null ? (
-            <Message theme={theme} color={colors.foregroundMuted}>
-              This item has no ticket yet.
-            </Message>
-          ) : (
-            <FullTicket theme={theme} ticket={ticket} />
-          )}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            <Button
-              theme={theme}
-              label={ticket === null ? "Write ticket" : "Edit"}
-              onPress={() => setEditing({ base: ticket })}
-            />
-            <Button
-              theme={theme}
-              label="Ask in chat"
-              onPress={() => plans.ask(ticketRequest(tree, item))}
-            />
-            {ticket === null ? null : (
-              <Button
-                theme={theme}
-                tone="danger"
-                label={confirmingRemoval ? "Remove the ticket and its mockups" : "Remove ticket"}
-                onPress={() => {
-                  if (confirmingRemoval) {
-                    plans.change({
-                      type: "update",
-                      file: tree.file,
-                      id: item.id,
-                      changes: { ticket: null },
-                      ticketBase: ticket.revision,
-                    });
-                  }
-                  setConfirmingRemoval(!confirmingRemoval);
-                }}
-              />
-            )}
-          </View>
-        </>
-      )}
-    </>
+      </CardSection>
+    </Card>
   );
 }
 
-function ticketRequest(tree: Tree, item: Item): string {
-  const target = `“${item.text}” in our plan (${tree.file}, item ${item.id})`;
-  return item.ticket === null
-    ? `Write the ticket for ${target}. Suggest it with plan_trees_change.\n`
-    : `Work out the full details of the ticket for ${target}. Suggest them with plan_trees_change.\n`;
+function TicketCard({
+  theme,
+  item: { ticket },
+  onEdit,
+  onAsk,
+  onRemove,
+}: {
+  theme: Theme;
+  item: Item;
+  onEdit: () => void;
+  onAsk: () => void;
+  /** Resolves with the reason when the ticket stays. */
+  onRemove: () => Promise<string | null>;
+}) {
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const ask = <Button theme={theme} icon="MessageSquareShare" label="Ask in the open chat" onPress={onAsk} />;
+  if (ticket === null) {
+    return (
+      <Card theme={theme} label="Ticket">
+        <EmptyState
+          theme={theme}
+          icon="FileText"
+          title="No ticket yet"
+          action={
+            <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 }}>
+              <Button theme={theme} tone="primary" icon="Pencil" label="Write ticket" onPress={onEdit} />
+              {ask}
+            </View>
+          }
+        >
+          A ticket describes the full scope of the item: what it is, why it is here, and what stays out.
+        </EmptyState>
+      </Card>
+    );
+  }
+  const remove = async () => {
+    const reason = await onRemove();
+    setProblem(reason);
+    if (reason === null) setConfirmingRemoval(false);
+  };
+  return (
+    <Card theme={theme} label="Ticket">
+      <TicketSections theme={theme} ticket={ticket} />
+      <CardSection theme={theme}>
+        {confirmingRemoval ? (
+          <>
+            <Notice theme={theme} icon="TriangleAlert" tone="danger">
+              {ticket.mockups.length === 0
+                ? "This removes the ticket from the plan."
+                : "This removes the ticket and its mockups from the plan."}
+            </Notice>
+            {problem === null ? null : (
+              <Notice theme={theme} icon="TriangleAlert" tone="danger" title="Not removed">
+                {problem}
+              </Notice>
+            )}
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Button theme={theme} tone="danger" icon="Trash2" label="Remove ticket" onPress={remove} />
+              <Button
+                theme={theme}
+                tone="quiet"
+                label="Cancel"
+                onPress={() => {
+                  setProblem(null);
+                  setConfirmingRemoval(false);
+                }}
+              />
+            </View>
+          </>
+        ) : (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <Button theme={theme} tone="primary" icon="Pencil" label="Edit" onPress={onEdit} />
+            {ask}
+            <Button
+              theme={theme}
+              tone="quiet"
+              icon="Trash2"
+              label="Remove"
+              accessibilityLabel="Remove the ticket"
+              onPress={() => setConfirmingRemoval(true)}
+            />
+          </View>
+        )}
+      </CardSection>
+    </Card>
+  );
 }
 
-/** Outermost first. */
-function ancestorsOf(tree: Tree, item: Item): Item[] {
-  const parent = tree.items.find(({ id }) => id === item.parentId);
-  return parent ? [...ancestorsOf(tree, parent), parent] : [];
+function ticketRequest(tree: "what" | "how", item: Item): string {
+  const target = `“${item.text}” in our plan (tree ${tree}, item ${item.id})`;
+  return item.ticket === null
+    ? `Write the ticket for ${target}. Add it with plan_trees_change.\n`
+    : `Work out the full details of the ticket for ${target}. Update it with plan_trees_change.\n`;
 }

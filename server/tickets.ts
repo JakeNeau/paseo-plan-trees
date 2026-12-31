@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, rmdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { Item } from "../shared/contract.ts";
-import { linkedMockups, mockupNameSchema, type Ticket, type TicketDraft } from "../shared/ticket.ts";
-import { isMissing, writeAtomically } from "./files.ts";
+import type { Item, TreeKind } from "../shared/contract.ts";
+import { linkedMockups, type Ticket, type TicketDraft } from "../shared/ticket.ts";
+import { type FileContent, isMissing, linkedFolder } from "./files.ts";
+import { treeFile, withPlainLineBreaks } from "./markdown.ts";
+import type { FileChange } from "./transaction.ts";
 
 const TICKETS = "tickets";
 const TICKET_FILE = "ticket.md";
 
 /** Gives the same content the same form and revision, however it was written. */
 export function toTicket(draft: TicketDraft): Ticket {
-  const body = draft.body.replace(/\r\n?/g, "\n").trim();
+  const body = withPlainLineBreaks(draft.body).trim();
   const mockups = draft.mockups.toSorted((left, right) => (left.name < right.name ? -1 : 1));
   const content = JSON.stringify([body, mockups.map(({ name, html }) => [name, html])]);
   const revision = createHash("sha256").update(content).digest("hex").slice(0, 12);
@@ -30,77 +32,81 @@ export function mockupProblem({ body, mockups }: TicketDraft): string | null {
   return null;
 }
 
-export async function readTicket(plans: string, file: string, id: string): Promise<Ticket | null> {
-  const folder = ticketFolder(plans, file, id);
-  const names = await ownFiles(folder);
-  if (!names.includes(TICKET_FILE)) return null;
-  const body = await readFile(join(folder, TICKET_FILE), "utf8");
-  const mockups = await Promise.all(
-    names
-      .filter((name) => mockupNameSchema.safeParse(name).success)
-      .map(async (name) => ({ name, html: await readFile(join(folder, name), "utf8") })),
-  );
-  return toTicket({ body, mockups });
-}
-
-/** Writes each ticket that differs, and removes the tickets of items that are gone. */
-export async function writeTickets(
+/** Reads only the mockups that the ticket links, because the user may keep other files beside it. */
+export async function readTicket(
   plans: string,
-  file: string,
-  before: readonly Item[],
-  after: readonly Item[],
-): Promise<void> {
-  const previous = new Map(before.map((item) => [item.id, item.ticket]));
-  const next = new Map(after.map((item) => [item.id, item.ticket]));
-  for (const id of new Set([...previous.keys(), ...next.keys()])) {
-    const old = previous.get(id) ?? null;
-    const ticket = next.get(id) ?? null;
-    if (old?.revision !== ticket?.revision) {
-      await replaceTicket(ticketFolder(plans, file, id), old, ticket);
-    }
-  }
-}
-
-async function replaceTicket(folder: string, old: Ticket | null, ticket: Ticket | null): Promise<void> {
-  const files = new Map(
-    ticket === null
-      ? []
-      : [
-          // The text comes last, so an interrupted write never links a missing mockup.
-          ...ticket.mockups.map(({ name, html }): [string, string] => [name, html]),
-          [TICKET_FILE, `${ticket.body}\n`] as [string, string],
-        ],
+  tree: TreeKind,
+  id: string,
+  read: (path: string) => Promise<FileContent | null>,
+): Promise<Ticket | null> {
+  const folder = ticketFolder(plans, tree, id);
+  const text = await read(join(folder, TICKET_FILE));
+  if (text === null) return null;
+  const mockups = await Promise.all(
+    linkedMockups(text.text).map(async (name) => ({ name, html: (await read(join(folder, name)))?.text })),
   );
-  if (files.size > 0) await mkdir(folder, { recursive: true });
-  for (const [name, content] of files) await writeAtomically(join(folder, name), content);
-  const stale = old === null ? [] : [TICKET_FILE, ...old.mockups.map(({ name }) => name)];
-  for (const name of stale.filter((name) => !files.has(name))) {
-    await rm(join(folder, name), { force: true });
-  }
-  if (files.size === 0) await removeIfEmpty(folder);
+  return toTicket({
+    body: text.text,
+    mockups: mockups.flatMap(({ name, html }) => (html === undefined ? [] : [{ name, html }])),
+  });
 }
 
-function ticketFolder(plans: string, file: string, id: string): string {
-  return join(plans, TICKETS, file.replace(/\.md$/, ""), id);
-}
-
-/** Leaves out symbolic links, which could show a file from outside the project. */
-async function ownFiles(folder: string): Promise<string[]> {
+/**
+ * The IDs of all items with a ticket folder. A symbolic link does not count, because it could show
+ * or change files outside the project.
+ */
+export async function ticketFolderIds(plans: string, tree: TreeKind): Promise<ReadonlySet<string>> {
+  const folder = ticketsFolder(plans, tree);
+  if ((await linkedFolder(plans, folder)) !== null) return new Set();
   try {
     const entries = await readdir(folder, { withFileTypes: true });
-    return entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+    return new Set(entries.filter((entry) => entry.isDirectory()).map(({ name }) => name));
   } catch (error) {
-    if (isMissing(error)) return [];
+    if (isMissing(error)) return new Set();
     throw error;
   }
 }
 
-/** The user may keep other files beside a ticket. */
-async function removeIfEmpty(folder: string): Promise<void> {
-  try {
-    await rmdir(folder);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOTEMPTY" && code !== "EEXIST" && !isMissing(error)) throw error;
-  }
+/** The files of each ticket that differs. An item that is gone loses its ticket. */
+export function ticketChanges(
+  plans: string,
+  tree: TreeKind,
+  before: readonly Item[],
+  after: readonly Item[],
+): FileChange[] {
+  const previous = new Map(before.map((item) => [item.id, item.ticket]));
+  const next = new Map(after.map((item) => [item.id, item.ticket]));
+  return [...new Set([...previous.keys(), ...next.keys()])].flatMap((id) => {
+    const old = previous.get(id) ?? null;
+    const ticket = next.get(id) ?? null;
+    if (old?.revision === ticket?.revision) return [];
+    const files = filesOf(ticket);
+    const stale = [...filesOf(old).keys()].filter((name) => !files.has(name));
+    const folder = ticketFolder(plans, tree, id);
+    return [
+      ...[...files].map(([name, content]) => ({ path: join(folder, name), content, realBelow: plans })),
+      ...stale.map((name) => ({ path: join(folder, name), content: null, realBelow: plans })),
+    ];
+  });
+}
+
+function filesOf(ticket: Ticket | null): Map<string, string> {
+  if (ticket === null) return new Map();
+  return new Map([
+    ...ticket.mockups.map(({ name, html }): [string, string] => [name, html]),
+    [TICKET_FILE, `${ticket.body}\n`],
+  ]);
+}
+
+/** The folder that holds one folder for each item with a ticket. */
+function ticketsFolder(plans: string, tree: TreeKind): string {
+  return join(plans, TICKETS, treeFile(tree).replace(/\.md$/, ""));
+}
+
+export function ticketFile(plans: string, tree: TreeKind, id: string): string {
+  return join(ticketFolder(plans, tree, id), TICKET_FILE);
+}
+
+function ticketFolder(plans: string, tree: TreeKind, id: string): string {
+  return join(ticketsFolder(plans, tree), id);
 }

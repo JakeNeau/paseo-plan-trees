@@ -1,6 +1,7 @@
 import type { Operation } from "../shared/contract.ts";
 import { BRIEF_HEADINGS, sectionsOf, type TicketDraft } from "../shared/ticket.ts";
-import { RejectedChange } from "./operations.ts";
+import { type Documents, RejectedChange } from "./operations.ts";
+import { waitingReasons } from "./status.ts";
 
 const MAX_BRIEF_WORDS = 250;
 
@@ -17,6 +18,23 @@ export function rejectUnexplained(operation: Operation): void {
     throw new RejectedChange(`Give a reason for the change to ${operation.id}.`);
   }
   if (changes.ticket) rejectIncompleteBrief(operation.id, changes.ticket);
+}
+
+/** Judges the result of the whole call, because a later operation can add a wait to a step that it marked done. */
+export function rejectUnfinishable(documents: Documents, operations: readonly Operation[]): void {
+  const reported = new Set(
+    operations.flatMap((operation) =>
+      operation.type === "update" && operation.tree === "how" && operation.changes.done ? [operation.id] : [],
+    ),
+  );
+  if (reported.size === 0) return;
+  const reasons = waitingReasons(documents);
+  const waiting = documents
+    .get("how")
+    ?.items.find((step) => reported.has(step.id) && step.done && reasons.get(step.id)!.length > 0);
+  if (waiting) {
+    throw new RejectedChange(`“${waiting.text}” is still waiting. ${reasons.get(waiting.id)!.join(" ")}`);
+  }
 }
 
 function rejectIncompleteBrief(item: string, ticket: TicketDraft): void {

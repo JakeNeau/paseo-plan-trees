@@ -1,29 +1,4 @@
-import type { Item, Operation, Snapshot, Tree } from "../shared/contract.ts";
-
-export type PendingSuggestion = Snapshot["suggestions"][number];
-
-export type Row =
-  | {
-      readonly type: "item";
-      readonly item: Item;
-      readonly depth: number;
-      readonly hasChildren: boolean;
-      /** Suggested changes to this item. */
-      readonly suggestions: readonly PendingSuggestion[];
-    }
-  | {
-      readonly type: "addition";
-      readonly suggestion: PendingSuggestion;
-      readonly depth: number;
-      /** Suggested changes to the suggested item. */
-      readonly suggestions: readonly PendingSuggestion[];
-    };
-
-export interface Rows {
-  readonly rows: readonly Row[];
-  /** Suggestions that no longer apply, so they have no place in the tree. */
-  readonly outdated: readonly PendingSuggestion[];
-}
+import type { Item, ItemKind, TreeKind } from "../shared/contract.ts";
 
 export interface Destination {
   readonly parentId: string | null;
@@ -31,45 +6,6 @@ export interface Destination {
 }
 
 export type Direction = "up" | "down" | "in" | "out";
-
-export function buildRows(
-  tree: Tree,
-  suggestions: readonly PendingSuggestion[],
-  collapsed: ReadonlySet<string>,
-): Rows {
-  const own = suggestions.filter(({ operation }) => operation.file === tree.file);
-  const applicable = own.filter(({ problem }) => problem === null);
-  const additionsTo = (parentId: string | null) =>
-    applicable.filter(({ operation }) => operation.type === "add" && operation.parentId === parentId);
-
-  const changesTo = (id: string) =>
-    applicable.filter(({ operation }) => operation.type !== "add" && operation.id === id);
-
-  const within = (parentId: string | null, depth: number): Row[] => [
-    ...tree.items
-      .filter((item) => item.parentId === parentId)
-      .flatMap((item): Row[] => {
-        const hasChildren =
-          tree.items.some((child) => child.parentId === item.id) || additionsTo(item.id).length > 0;
-        return [
-          {
-            type: "item",
-            item,
-            depth,
-            hasChildren,
-            suggestions: changesTo(item.id),
-          },
-          ...(collapsed.has(item.id) ? [] : within(item.id, depth + 1)),
-        ];
-      }),
-    ...additionsTo(parentId).flatMap((suggestion): Row[] => [
-      { type: "addition", suggestion, depth, suggestions: changesTo(suggestion.operation.id) },
-      ...within(suggestion.operation.id, depth + 1),
-    ]),
-  ];
-
-  return { rows: within(null, 0), outdated: own.filter(({ problem }) => problem !== null) };
-}
 
 export function destinations(
   items: readonly Item[],
@@ -94,48 +30,47 @@ export function destinations(
   };
 }
 
-/** Says what a suggested change does to its item. */
-export function describeChange(operation: Operation, tree: Tree, trees: readonly Tree[]): string {
-  const itemText = (id: string) => tree.items.find((item) => item.id === id)?.text ?? id;
-  switch (operation.type) {
-    case "add":
-      return operation.text;
-    case "remove":
-      return "Remove this and everything inside it";
-    case "move":
-      return operation.parentId === null
-        ? "Move to the top level"
-        : `Move inside “${itemText(operation.parentId)}”`;
-    case "update": {
-      const { text, answer, note, kind, whats, waits, done, ticket } = operation.changes;
-      const titles = whats?.map((file) => trees.find((other) => other.file === file)?.title ?? file);
-      return [
-        ...(text === undefined ? [] : [`Reword: ${text}`]),
-        ...(answer === undefined ? [] : [answer === "" ? "Reopen the question" : `Answer: ${answer}`]),
-        ...(note === undefined ? [] : [note === "" ? "Remove the note" : `Note: ${note}`]),
-        ...(kind === undefined ? [] : [`Change to: ${KIND_NAMES[kind]}`]),
-        ...(titles === undefined ? [] : [titles.length === 0 ? "Unlink every What tree" : `Link: ${titles.join(", ")}`]),
-        ...(waits === undefined
-          ? []
-          : [waits.length === 0 ? "Wait for nothing" : `Wait for: ${waits.map(itemText).join(", ")}`]),
-        ...(ticket === undefined ? [] : [ticket === null ? "Remove the ticket" : "Change the ticket"]),
-        ...(done === undefined ? [] : [done ? "Mark done" : "Mark not done"]),
-      ].join("\n");
-    }
-  }
-}
-
-export const KIND_NAMES: Record<Item["kind"], string> = {
+export const KIND_NAMES: Record<ItemKind, string> = {
   want: "Want",
   question: "Question",
   excluded: "Not included",
   step: "Step",
 };
 
-/** The wording that the user can edit before accepting, or null when there is none. */
-export function editableText(operation: Operation): string | null {
-  if (operation.type === "add") return operation.text;
-  if (operation.type !== "update") return null;
-  const { text, answer, note, ticket } = operation.changes;
-  return text ?? answer ?? note ?? ticket?.body ?? null;
+export const TREE_NAMES: Record<TreeKind, string> = { what: "What I want", how: "How to build it" };
+
+export function kindOfNewItem(tree: TreeKind, text: string): ItemKind {
+  if (tree === "how") return "step";
+  return text.endsWith("?") ? "question" : "want";
+}
+
+export function countOf(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** The selection after a press on one option. */
+export function toggled(selected: readonly string[], id: string, single: boolean): readonly string[] {
+  if (selected.includes(id)) return selected.filter((other) => other !== id);
+  return single ? [id] : [...selected, id];
+}
+
+const NEAR_LIMIT = 0.9;
+
+/** Null while the text is far from the limit. */
+export function sizeNote(
+  length: number,
+  limit: number,
+): { readonly isTooLong: boolean; readonly text: string } | null {
+  if (length < limit * NEAR_LIMIT) return null;
+  const count = `${withCommas(length)} of ${withCommas(limit)} characters`;
+  if (length <= limit) return { isTooLong: false, text: count };
+  const excess = length - limit;
+  return {
+    isTooLong: true,
+    text: `The text is too long to save: ${count}. Remove at least ${withCommas(excess)} ${excess === 1 ? "character" : "characters"}.`,
+  };
+}
+
+function withCommas(count: number): string {
+  return String(count).replace(/\B(?=(\d{3})+$)/g, ",");
 }
